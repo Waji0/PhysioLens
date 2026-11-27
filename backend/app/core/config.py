@@ -1,0 +1,41 @@
+# app/core/config.py
+from pydantic_settings import BaseSettings
+from functools import lru_cache
+from urllib.parse import urlparse, urlunparse
+
+class Settings(BaseSettings):
+    PROJECT_NAME: str
+    API_V1_STR: str = "/api/v1"
+    
+    # Keep your FULL NeonDB URL here (including ?sslmode=...)
+    DATABASE_URL: str
+    
+    SECRET_KEY: str
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    FRONTEND_URL: str = "http://localhost:3000"
+
+    # First admin (used by seed script only)
+    FIRST_ADMIN_EMAIL: str = "admin@physio.app"
+    FIRST_ADMIN_PASSWORD: str = "Admin@12345"
+
+    @property
+    def CLEAN_DATABASE_URL(self) -> str:
+        """
+        Strips query parameters like sslmode and channel_binding.
+        AsyncPG crashes if these are passed via the URL string.
+        """
+        parsed = urlparse(self.DATABASE_URL)
+        # Remove the query string entirely
+        clean_parsed = parsed._replace(query="")
+        return urlunparse(clean_parsed)
+
+    class Config:
+        env_file = ".env"
+
+@lru_cache()
+def get_settings():
+    return Settings()
+
+settings = get_settings()

@@ -1,0 +1,36 @@
+# Python / Backend
+backend/venv/
+backend/__pycache__/
+backend/**/__pycache__/
+*.pyc
+*.pyo
+.env
+.env.*
+!.env.example
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.env
+frontend/.env.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# Logs & build
+*.log
+build/
+
+# Large ML model (too big for GitHub — >100MB limit)
+backend/app/neural_stride/legraise_classifier/*.keras
+
+# Alembic cache
+backend/.alembic_cache/
+
+# OS
+Thumbs.db
+Desktop.ini
