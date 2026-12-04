@@ -80,12 +80,12 @@ export default function LoginPage() {
         {/* FYP Specific Banners */}
         {pendingApproval && (
           <div className="p-3 bg-yellow-50 border border-yellow-200 text-yellow-800 text-sm rounded-md">
-            ⏳ Your account is currently <b>pending admin approval</b>. You will receive an email once approved.
+            Your account is currently <b>pending admin approval</b>. You will receive an email once approved.
           </div>
         )}
         {rejectionReason && (
           <div className="p-3 bg-red-50 border border-red-200 text-red-800 text-sm rounded-md">
-            ❌ <b>Registration Rejected:</b> {rejectionReason}
+            <b>Registration Rejected:</b> {rejectionReason}
           </div>
         )}
         {generalError && (

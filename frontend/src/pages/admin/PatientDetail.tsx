@@ -28,7 +28,7 @@ export default function AdminPatientDetail() {
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
         {[
-          { label: "Current Streak", value: `${p.current_streak} 🔥` },
+          { label: "Current Streak", value: `${p.current_streak} Days` },
           { label: "Longest Streak", value: `${p.longest_streak}` },
           { label: "Avg Score", value: `${avg}%` },
           { label: "Valid Sessions", value: valid.length },

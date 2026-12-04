@@ -107,7 +107,7 @@ export default function RegisterProfessionalPage() {
           )}
 
           <div className="p-3 bg-blue-50 border border-blue-100 text-blue-800 text-xs rounded-md">
-            ⚠️ Your account requires Admin approval of your credentials before you can access patient data.
+            Note: Your account requires Admin approval of your credentials before you can access patient data.
           </div>
 
           <Button type="submit" className="w-full" disabled={isSubmitting}>

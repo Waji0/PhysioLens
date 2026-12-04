@@ -36,13 +36,13 @@ PATIENTS = [
 
 async def seed_demo_data():
     async with AsyncSessionLocal() as db:
-        print("🔍 Checking if demo data already exists...")
+        print("Checking if demo data already exists...")
         result = await db.execute(select(User).where(User.email == "alex.j@email.com"))
         if result.scalar_one_or_none():
-            print("⚠️ Demo data already exists. Skipping.")
+            print("Demo data already exists. Skipping.")
             return
 
-        print("👨‍⚕️ Creating Doctors...")
+        print("Creating Doctors...")
         doctors = []
         for d in DOCTORS:
             user = User(
@@ -67,7 +67,7 @@ async def seed_demo_data():
             db.add(profile)
             doctors.append(user)
         
-        print("💪 Creating Physiotherapists...")
+        print("Creating Physiotherapists...")
         physios = []
         for p in PHYSIOS:
             user = User(
@@ -93,7 +93,7 @@ async def seed_demo_data():
             db.add(profile)
             physios.append(user)
         
-        print("🏃 Creating Patients...")
+        print("Creating Patients...")
         patients = []
         for p in PATIENTS:
             user = User(
@@ -121,7 +121,7 @@ async def seed_demo_data():
             db.add(profile)
             patients.append((user, profile))
         
-        print("🔗 Creating Coach Assignments...")
+        print("Creating Coach Assignments...")
         # Assign patients to physios (distribute evenly)
         for i, (patient, _) in enumerate(patients):
             physio = physios[i % len(physios)]
@@ -134,15 +134,15 @@ async def seed_demo_data():
             )
             db.add(assignment)
         
-        print("📋 Fetching Exercise Library...")
+        print("Fetching Exercise Library...")
         result = await db.execute(select(ExerciseLibrary))
         exercises = result.scalars().all()
         
         if not exercises:
-            print("⚠️ No exercises found. Please run seed_exercises.py first!")
+            print("No exercises found. Please run seed_exercises.py first!")
             return
         
-        print("📝 Creating Exercise Plans & Historical Sessions...")
+        print("Creating Exercise Plans & Historical Sessions...")
         today = date.today()
         
         for patient, profile in patients:
@@ -248,13 +248,13 @@ async def seed_demo_data():
         
         await db.commit()
         
-        print("\n✅ Demo data created successfully!")
+        print("\nDemo data created successfully!")
         print(f"   - {len(doctors)} Doctors")
         print(f"   - {len(physios)} Physiotherapists")
         print(f"   - {len(patients)} Patients")
         print(f"   - ~{len(patients) * 60 * 3} Exercise Sessions (60 days × 3 exercises)")
-        print("\n🔐 All accounts use password: password123")
-        print("\n📊 You can now log in as any user and see populated dashboards!")
+        print("\nAll accounts use password: password123")
+        print("\nYou can now log in as any user and see populated dashboards!")
 
 if __name__ == "__main__":
     asyncio.run(seed_demo_data())

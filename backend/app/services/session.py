@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from uuid import UUID
 from datetime import datetime, timezone, timedelta
 
-from app.models.domain import ExerciseSession, PlanItem
+from app.models.domain import ExerciseSession, PlanItem, ExerciseLibrary
 from app.models.user import PatientProfile
 from app.schemas.exercise import MLSessionPayload
 
@@ -114,12 +114,17 @@ async def submit_session(db: AsyncSession, patient_id: UUID, payload: MLSessionP
 async def get_patient_history(db: AsyncSession, patient_id: UUID):
     # Uses the composite index (patient_id, date) we created in Phase 1!
     stmt = (
-        select(ExerciseSession)
+        select(ExerciseSession, ExerciseLibrary.name)
+        .outerjoin(ExerciseLibrary, ExerciseLibrary.id == ExerciseSession.exercise_id)
         .where(ExerciseSession.patient_id == patient_id)
         .order_by(ExerciseSession.date.desc(), ExerciseSession.created_at.desc())
     )
     result = await db.execute(stmt)
-    return result.scalars().all()
+    sessions = []
+    for sess, ex_name in result.all():
+        sess.exercise_name = ex_name
+        sessions.append(sess)
+    return sessions
 
 async def submit_session_with_analysis(
     db: AsyncSession,

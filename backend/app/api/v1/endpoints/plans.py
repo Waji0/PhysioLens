@@ -63,22 +63,62 @@ from app.schemas.exercise import ExercisePlanCreate, ExercisePlanRead
 
 router = APIRouter()
 
-# NEW: Exercise library endpoint
+ALLOWED_PLAN_EXERCISES = [
+    {
+        "name": "Leg Raise",
+        "target_joint": "HIP",
+        "ideal_angle_range": {"min": 45, "max": 90},
+        "description": "Side leg raise with straight knee and controlled hip abduction.",
+    },
+    {
+        "name": "Squat",
+        "target_joint": "KNEE",
+        "ideal_angle_range": {"min": 80, "max": 100},
+        "description": "Controlled bilateral knee flexion squat.",
+    },
+    {
+        "name": "Bicep Curl",
+        "target_joint": "ELBOW",
+        "ideal_angle_range": {"min": 30, "max": 150},
+        "description": "Controlled elbow flexion and extension curl.",
+    },
+]
+ALLOWED_EXERCISE_NAMES = [ex["name"] for ex in ALLOWED_PLAN_EXERCISES]
+
+
+# Exercise library endpoint (restricted to Leg Raise, Squat, Bicep Curl)
 @router.get("/exercise-library")
 async def exercise_library(
     current: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    stmt = select(ExerciseLibrary).order_by(ExerciseLibrary.name)
+    stmt = select(ExerciseLibrary).where(ExerciseLibrary.name.in_(ALLOWED_EXERCISE_NAMES))
     rows = (await db.execute(stmt)).scalars().all()
+    existing_by_name = {e.name: e for e in rows}
+
+    created = False
+    for spec in ALLOWED_PLAN_EXERCISES:
+        if spec["name"] not in existing_by_name:
+            new_ex = ExerciseLibrary(**spec)
+            db.add(new_ex)
+            existing_by_name[spec["name"]] = new_ex
+            created = True
+
+    if created:
+        await db.commit()
+        for ex in existing_by_name.values():
+            await db.refresh(ex)
+
+    ordered = [existing_by_name[name] for name in ALLOWED_EXERCISE_NAMES if name in existing_by_name]
     return [
         {
             "id": str(e.id),
             "name": e.name,
+            "target_joint": e.target_joint,
             "description": e.description,
             "ideal_angle_range": e.ideal_angle_range,
         }
-        for e in rows
+        for e in ordered
     ]
 
 

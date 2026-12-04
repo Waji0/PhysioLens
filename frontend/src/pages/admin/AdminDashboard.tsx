@@ -119,7 +119,7 @@ export default function AdminDashboard() {
             Pending Professional Approvals
           </h2>
           {(!pending || pending.length === 0) && (
-            <p className="text-sm text-gray-500">Nothing to review. 🎉</p>
+            <p className="text-sm text-gray-500">Nothing to review.</p>
           )}
           <div className="space-y-3">
             {pending?.map((p: any) => (

@@ -135,6 +135,7 @@ class ExerciseSessionRead(BaseModel):
     id: UUID4
     patient_id: UUID4
     exercise_id: UUID4
+    exercise_name: Optional[str] = None
     plan_item_id: Optional[UUID4] = None
     date: date
     reps_completed: int

@@ -28,7 +28,7 @@ async def seed():
         )
         db.add(admin)
         await db.commit()
-        print(f"✅ Admin created: {settings.FIRST_ADMIN_EMAIL}")
+        print(f"Admin created: {settings.FIRST_ADMIN_EMAIL}")
 
 
 if __name__ == "__main__":

@@ -238,10 +238,10 @@ async def list_available_physios(db: AsyncSession):
 async def get_directory_for_patient(db: AsyncSession, patient_id: UUID):
     """
     Get physio list + this patient's relationship status with each.
-    Returns: null (no relationship), REQUESTED, ACTIVE, REJECTED
+    Returns: null (no relationship), REQUESTED, ACTIVE, CANCELLED, EXPIRED
     """
     stmt = (
-        select(User, PhysiotherapistProfile, CoachAssignment.status)
+        select(User, PhysiotherapistProfile, CoachAssignment)
         .join(PhysiotherapistProfile, PhysiotherapistProfile.user_id == User.id)
         .outerjoin(
             CoachAssignment,
@@ -252,19 +252,39 @@ async def get_directory_for_patient(db: AsyncSession, patient_id: UUID):
             User.approval_status == ApprovalStatus.APPROVED,
             User.is_active == True,
         )
-        .order_by(User.full_name)
+        .order_by(User.full_name, CoachAssignment.requested_at.desc())
     )
     rows = (await db.execute(stmt)).all()
+
+    priority = {
+        AssignmentStatus.ACTIVE: 4,
+        AssignmentStatus.REQUESTED: 3,
+        AssignmentStatus.CANCELLED: 2,
+        AssignmentStatus.EXPIRED: 1,
+    }
+    by_physio = {}
+    for u, p, assignment in rows:
+        pid = str(u.id)
+        status_enum = assignment.status if assignment else None
+        if pid not in by_physio:
+            by_physio[pid] = {
+                "id": pid,
+                "full_name": u.full_name,
+                "specialization": p.specialization,
+                "experience_years": p.experience_years,
+                "is_accepting_patients": p.is_accepting_patients,
+                "status": status_enum.value if status_enum else None,
+                "_prio": priority.get(status_enum, 0) if status_enum else 0,
+            }
+        else:
+            new_prio = priority.get(status_enum, 0) if status_enum else 0
+            if new_prio > by_physio[pid]["_prio"]:
+                by_physio[pid]["status"] = status_enum.value if status_enum else None
+                by_physio[pid]["_prio"] = new_prio
+
     return [
-        {
-            "id": str(u.id),
-            "full_name": u.full_name,
-            "specialization": p.specialization,
-            "experience_years": p.experience_years,
-            "is_accepting_patients": p.is_accepting_patients,
-            "status": s.value if s else None,  # null/PENDING/ACTIVE/REJECTED
-        }
-        for u, p, s in rows
+        {k: v for k, v in item.items() if k != "_prio"}
+        for item in by_physio.values()
     ]
 
 
@@ -277,36 +297,31 @@ async def request_coach(db: AsyncSession, patient_id: UUID, physio_id: UUID):
     if not physio_profile or not physio_profile.is_accepting_patients:
         raise HTTPException(400, "Physiotherapist not found or not accepting patients")
 
-    # 2. Check for existing relationship (NEW: comprehensive guard)
-    stmt = select(CoachAssignment).where(
-        CoachAssignment.patient_id == patient_id,
-        CoachAssignment.physio_id == physio_id,
+    # 2. Check for existing relationship with this physio
+    stmt = (
+        select(CoachAssignment)
+        .where(
+            CoachAssignment.patient_id == patient_id,
+            CoachAssignment.physio_id == physio_id,
+        )
+        .order_by(CoachAssignment.requested_at.desc())
     )
-    existing = (await db.execute(stmt)).scalar_one_or_none()
+    existing = (await db.execute(stmt)).scalars().first()
     
     if existing:
         if existing.status == AssignmentStatus.ACTIVE:
             raise HTTPException(400, "This physiotherapist is already your coach")
         if existing.status == AssignmentStatus.REQUESTED:
             raise HTTPException(400, "Request already pending — wait for acceptance")
-        if existing.status == AssignmentStatus.CANCELLED:
-            # Allow re-request after rejection
+        if existing.status in (AssignmentStatus.CANCELLED, AssignmentStatus.EXPIRED):
+            # Allow re-request after decline or previous replacement
             existing.status = AssignmentStatus.REQUESTED
             existing.requested_at = datetime.now(timezone.utc)
             existing.responded_at = None
             await db.commit()
             return existing
 
-    # 3. Check if patient already has an ACTIVE coach (any physio)
-    stmt = select(CoachAssignment).where(
-        CoachAssignment.patient_id == patient_id,
-        CoachAssignment.status == AssignmentStatus.ACTIVE
-    )
-    result = await db.execute(stmt)
-    if result.scalar_one_or_none():
-        raise HTTPException(400, "You already have an active coach")
-
-    # 4. Create new request
+    # 3. Create new request
     new_req = CoachAssignment(
         patient_id=patient_id,
         physio_id=physio_id,
@@ -357,6 +372,15 @@ async def respond_to_request(
         raise HTTPException(404, "Pending request not found")
 
     if accept:
+        # Expire any previous active coach for this patient when switching to a newly accepted physio
+        prev_stmt = select(CoachAssignment).where(
+            CoachAssignment.patient_id == assignment.patient_id,
+            CoachAssignment.status == AssignmentStatus.ACTIVE,
+            CoachAssignment.id != assignment.id,
+        )
+        for prev in (await db.execute(prev_stmt)).scalars().all():
+            prev.status = AssignmentStatus.EXPIRED
+            prev.responded_at = datetime.now(timezone.utc)
         assignment.status = AssignmentStatus.ACTIVE
     else:
         assignment.status = AssignmentStatus.CANCELLED
