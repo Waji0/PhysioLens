@@ -1,4 +1,5 @@
 # app/api/v1/endpoints/sessions.py
+import asyncio
 from typing import List
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +15,7 @@ from app.api.deps import get_current_physio
 from app.services import coach as coach_service
 
 from app.services.session import submit_session_with_analysis
+from app.services.neural_stride_analyzer import get_legraise_classifier
 from typing import Dict, Optional
 from pydantic import BaseModel, Field, UUID4
 
@@ -118,3 +120,31 @@ async def submit_exercise_session_with_analysis(
         "tracking_lost": session.tracking_lost,
         "analysis": analysis,
     }
+
+
+class LiveRepScorePayload(BaseModel):
+    """Single completed rep's landmarks for live CNN-LSTM scoring."""
+    rep_number: int = Field(ge=1, le=500)
+    frames: List[List[Dict[str, float]]] = Field(min_length=1, max_length=600)
+    side: Optional[str] = None
+
+
+@router.post("/score-rep")
+async def score_live_rep(
+    payload: LiveRepScorePayload,
+    patient: User = Depends(get_current_patient),
+):
+    clf_pack = get_legraise_classifier()
+    if clf_pack is None:
+        return {"available": False, "rep_number": payload.rep_number, "reason": "Classifier unavailable"}
+    clf, _ = clf_pack
+    try:
+        pred = await asyncio.to_thread(clf.predict_rep, payload.frames)
+        return {
+            "available": True,
+            "rep_number": payload.rep_number,
+            "side": payload.side,
+            **pred,
+        }
+    except ValueError as e:
+        return {"available": False, "rep_number": payload.rep_number, "reason": str(e)}

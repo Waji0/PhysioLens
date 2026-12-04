@@ -391,12 +391,14 @@ export default function ExerciseReplay({ frames, side, onClose }: Props) {
             Frame {frameIdx + 1}/{frames.length} • Raise angle: <b>{Math.round(current?.abduction ?? 0)}°</b>
           </div>
           {issues.length > 0 ? (
-            <div className="bg-red-600/95 text-white px-4 py-2 rounded-lg font-bold animate-pulse">
-              ⚠️ {issues.join(" + ")} — watch the RED GLOW
+            <div className="bg-red-600/95 text-white px-4 py-2 rounded-lg font-bold animate-pulse shadow-lg flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-white inline-block"></span>
+              ✗ Bad Form: {issues.join(" + ")} — Red glow indicates fault
             </div>
           ) : (
-            <div className="bg-green-600/85 text-white px-4 py-2 rounded-lg font-medium">
-              ✓ Clean form at this moment
+            <div className="bg-green-600/90 text-white px-4 py-2 rounded-lg font-medium shadow-lg flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-white inline-block"></span>
+              ✓ Good Rep Form: Clean movement (Green)
             </div>
           )}
         </div>
@@ -422,9 +424,16 @@ export default function ExerciseReplay({ frames, side, onClose }: Props) {
         >
           1×
         </button>
-        <span className="text-white/70 text-sm ml-2">
-          🔴 Red glow = fault at that exact moment
-        </span>
+        <div className="flex items-center gap-3 text-xs font-semibold ml-2 text-white/80">
+          <span className="flex items-center gap-1 text-green-400">
+            <span className="w-2 h-2 rounded-full bg-green-500 inline-block"></span>
+            Green = Good Rep (Clean)
+          </span>
+          <span className="flex items-center gap-1 text-red-400">
+            <span className="w-2 h-2 rounded-full bg-red-500 inline-block"></span>
+            Red = Bad Rep (Fault)
+          </span>
+        </div>
       </div>
     </div>
   );

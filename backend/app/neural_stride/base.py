@@ -21,6 +21,8 @@ class ExerciseResult:
     right_angle: float = 0.0
     avg_angle: float = 0.0
     is_walking: bool = False
+    active_side: Optional[str] = None
+    rep_side: Optional[str] = None
 
 class BaseExercise:
     """Base class for exercise detectors."""

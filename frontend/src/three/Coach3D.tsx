@@ -520,10 +520,11 @@
 
 
 // src/three/Coach3D.tsx
-import { Suspense, useMemo, useRef } from "react";
+import { Suspense, useEffect, useMemo, useRef } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls, useFBX } from "@react-three/drei";
 import * as THREE from "three";
+import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 
 interface Coach3DProps {
   mode?: "demo" | "replay";
@@ -569,6 +570,18 @@ function GlowMarker({ bone, stateRef, matchKey, field, code }: {
 }) {
   const ref = useRef<THREE.Mesh>(null);
 
+  useEffect(() => {
+    const m = ref.current;
+    if (bone && m && m.parent !== bone) {
+      bone.add(m);
+    }
+    return () => {
+      if (m && m.parent) {
+        m.parent.remove(m);
+      }
+    };
+  }, [bone]);
+
   useFrame(({ clock }) => {
     const m = ref.current;
     if (!m) return;
@@ -579,13 +592,7 @@ function GlowMarker({ bone, stateRef, matchKey, field, code }: {
 
   if (!bone) return null;
   return (
-    <mesh
-      ref={(m: any) => {
-        if (m && m.parent !== bone) bone.add(m);
-        (ref as any).current = m;
-      }}
-      visible={false}
-    >
+    <mesh ref={ref} visible={false}>
       <sphereGeometry args={[0.11, 16, 16]} />
       <meshStandardMaterial color="#ff1111" emissive="#ff0000" emissiveIntensity={2.2} transparent opacity={0.9} />
     </mesh>
@@ -594,7 +601,8 @@ function GlowMarker({ bone, stateRef, matchKey, field, code }: {
 
 function YBotRig(props: Required<Pick<Coach3DProps, "mode">> & Coach3DProps) {
   const { mode, replayAngles, replayIssues, replaySide, isPlaying = true, speed = 1, mirror = true, onFrameIndex } = props;
-  const fbx = useFBX("/models/character.fbx");
+  const rawFbx = useFBX("/models/character.fbx");
+  const fbx = useMemo(() => cloneSkinned(rawFbx), [rawFbx]);
 
   const rig = useMemo(() => {
     const size = new THREE.Box3().setFromObject(fbx).getSize(new THREE.Vector3());
@@ -702,6 +710,18 @@ export default function Coach3D(props: Coach3DProps) {
       camera={{ position: [0, 1, 3.6], fov: 45 }}
       gl={{ antialias: true, alpha: false, powerPreference: "high-performance" }}
       style={{ background: "#0b1220" }}
+      onCreated={({ gl }) => {
+        const canvas = gl.domElement;
+        const handleLost = (e: Event) => {
+          e.preventDefault();
+          console.warn("[Coach3D] WebGL context lost — awaiting restore");
+        };
+        const handleRestored = () => {
+          console.info("[Coach3D] WebGL context restored");
+        };
+        canvas.addEventListener("webglcontextlost", handleLost, false);
+        canvas.addEventListener("webglcontextrestored", handleRestored, false);
+      }}
     >
       <ambientLight intensity={0.7} />
       <directionalLight position={[3, 5, 4]} intensity={1.1} />

@@ -24,10 +24,15 @@ class RepWindowTracker:
                     "rep_id": self._next_rep_id,
                     "start_frame": frame_number,
                     "start_timestamp": timestamp,
+                    "side": getattr(result, "active_side", None),
                 }
                 self._next_rep_id += 1
                 self._idle_frame_count = 0
             return None
+
+        active_side = getattr(result, "active_side", None)
+        if active_side:
+            self.current_rep["side"] = active_side
         
         if result.rep_completed:
             self._idle_frame_count = 0
@@ -37,6 +42,7 @@ class RepWindowTracker:
                 clean=not result.rep_had_issues,
                 issues=list(result.rep_issues),
                 avg_angle=result.rep_avg_angle,
+                side=getattr(result, "rep_side", None) or self.current_rep.get("side"),
             )
         
         if result.state == self.idle_state:
@@ -70,7 +76,7 @@ class RepWindowTracker:
         self._next_rep_id = 1
         self._idle_frame_count = 0
     
-    def _close(self, frame_number, timestamp, completed, aborted, clean, issues, avg_angle):
+    def _close(self, frame_number, timestamp, completed, aborted, clean, issues, avg_angle, side=None):
         rep = self.current_rep
         self.current_rep = None
         return {
@@ -85,4 +91,5 @@ class RepWindowTracker:
             "clean": clean,
             "issues": issues,
             "avg_angle": avg_angle,
+            "side": side or rep.get("side"),
         }

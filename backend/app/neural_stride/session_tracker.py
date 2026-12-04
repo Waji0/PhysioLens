@@ -47,7 +47,7 @@ class SessionTracker:
         self.form_issue_reps = 0
         self.form_issue_breakdown = {}
     
-    def log_rep(self, rep_number, had_form_issues, issues, avg_knee_angle):
+    def log_rep(self, rep_number, had_form_issues, issues, avg_knee_angle, side=None):
         """Log a completed rep."""
         self.total_reps += 1
         
@@ -56,7 +56,8 @@ class SessionTracker:
             "timestamp": time.time() - self.start_time,
             "clean": not had_form_issues,
             "issues": issues.copy() if issues else [],
-            "avg_knee_angle": round(avg_knee_angle, 1)
+            "avg_knee_angle": round(avg_knee_angle, 1),
+            "side": side,
         }
         self.reps.append(rep_data)
         
@@ -92,6 +93,12 @@ class SessionTracker:
         clean_pct = 0
         if self.total_reps > 0:
             clean_pct = round((self.clean_reps / self.total_reps) * 100, 1)
+
+        left_reps = sum(1 for r in self.reps if r.get("side") == "LEFT")
+        right_reps = sum(1 for r in self.reps if r.get("side") == "RIGHT")
+        left_clean_reps = sum(1 for r in self.reps if r.get("side") == "LEFT" and r.get("clean"))
+        right_clean_reps = sum(1 for r in self.reps if r.get("side") == "RIGHT" and r.get("clean"))
+        sides_used = [s for s, cnt in (("LEFT", left_reps), ("RIGHT", right_reps)) if cnt > 0]
         
         return {
             "total_reps": self.total_reps,
@@ -101,5 +108,12 @@ class SessionTracker:
             "duration": f"{minutes:02d}:{seconds:02d}",
             "duration_seconds": round(elapsed, 1),
             "form_issues": form_issues_str,
-            "rep_details": self.reps
+            "rep_details": self.reps,
+            "leg_breakdown": {
+                "left_reps": left_reps,
+                "right_reps": right_reps,
+                "left_clean_reps": left_clean_reps,
+                "right_clean_reps": right_clean_reps,
+                "sides_used": sides_used,
+            },
         }

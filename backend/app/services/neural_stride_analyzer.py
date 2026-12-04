@@ -528,6 +528,7 @@ class NeuralStrideAnalyzer:
                             had_form_issues=result.rep_had_issues,
                             issues=result.rep_issues,
                             avg_knee_angle=result.rep_avg_angle,
+                            side=result.rep_side,
                         )
 
                     rep_event = rep_tracker.update(
@@ -578,6 +579,7 @@ class NeuralStrideAnalyzer:
                     pred["rep_id"] = rep_event["rep_id"]
                     pred["start_frame"] = start
                     pred["end_frame"] = end
+                    pred["side"] = rep_event.get("side")
                     pred["rule_issues"] = rep_event.get("issues", [])
                     pred["rule_clean"] = rep_event.get("clean")
                     pred["rule_avg_angle"] = rep_event.get("avg_angle")
@@ -628,6 +630,7 @@ class NeuralStrideAnalyzer:
                 "duration_seconds": rule_summary["duration_seconds"],
                 "form_issues": rule_summary["form_issues"],
                 "rep_details": rule_summary["rep_details"],
+                "leg_breakdown": rule_summary["leg_breakdown"],
                 "frame_events": frame_events,
             },
 
@@ -640,6 +643,7 @@ class NeuralStrideAnalyzer:
             "form_issues": rule_summary["form_issues"],
             "form_accuracy": rule_summary["clean_percentage"],
             "rep_details": rule_summary["rep_details"],
+            "leg_breakdown": rule_summary["leg_breakdown"],
             "frame_events": frame_events,
 
             # CNN-LSTM classifier results

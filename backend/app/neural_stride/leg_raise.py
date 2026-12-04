@@ -100,6 +100,8 @@ class LegRaiseExercise(BaseExercise):
         self.rep_started = False
         self.rep_knee_bent = False
         self.rep_peak_angle = 0
+        self.rep_left_frames = 0
+        self.rep_right_frames = 0
         self.down_frame_count = 0
         self.up_frame_count = 0
         self.rep_start_time = None
@@ -139,6 +141,8 @@ class LegRaiseExercise(BaseExercise):
         self.rep_started = False
         self.rep_knee_bent = False
         self.rep_peak_angle = 0
+        self.rep_left_frames = 0
+        self.rep_right_frames = 0
         self.down_frame_count = 0
         self.up_frame_count = 0
         self.rep_start_time = None
@@ -227,6 +231,7 @@ class LegRaiseExercise(BaseExercise):
         rep_completed = False
         rep_had_issues = False
         rep_issues = []
+        completed_rep_side = None
         
         if self.active_side == "LEFT":
             knee_straight, knee_angle = check_knee_straight(lh, lk, la)
@@ -248,9 +253,15 @@ class LegRaiseExercise(BaseExercise):
             self.rep_start_time = now
             self.rep_knee_bent = False
             self.rep_peak_angle = 0
+            self.rep_left_frames = 0
+            self.rep_right_frames = 0
         
         if self.rep_started:
             self.rep_peak_angle = max(self.rep_peak_angle, smoothed_angle)
+            if self.active_side == "LEFT":
+                self.rep_left_frames += 1
+            elif self.active_side == "RIGHT":
+                self.rep_right_frames += 1
             if self.rep_peak_angle < RAISE_ANGLE_THRESHOLD:
                 posture_issues.append("SHALLOW")
         
@@ -271,6 +282,13 @@ class LegRaiseExercise(BaseExercise):
                 self.rep_count += 1
                 self.rep_started = False
                 self.good_rep_spoken = False
+
+                if self.rep_left_frames == 0 and self.rep_right_frames == 0:
+                    completed_rep_side = None
+                else:
+                    completed_rep_side = "LEFT" if self.rep_left_frames >= self.rep_right_frames else "RIGHT"
+                self.rep_left_frames = 0
+                self.rep_right_frames = 0
                 
                 if self.rep_peak_angle < RAISE_ANGLE_THRESHOLD:
                     rep_had_issues = True
@@ -317,6 +335,8 @@ class LegRaiseExercise(BaseExercise):
                 self.last_posture_voice_time = now
                 self.rep_started = False
                 self.rep_start_time = None
+                self.rep_left_frames = 0
+                self.rep_right_frames = 0
         
         return ExerciseResult(
             state=state,
@@ -333,4 +353,6 @@ class LegRaiseExercise(BaseExercise):
             left_angle=left_abd,
             right_angle=right_abd,
             avg_angle=smoothed_angle,
+            active_side=self.active_side,
+            rep_side=completed_rep_side,
         )
