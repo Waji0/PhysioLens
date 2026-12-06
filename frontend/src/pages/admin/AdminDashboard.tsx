@@ -49,7 +49,7 @@ export default function AdminDashboard() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 p-6 md:p-10 space-y-8">
+    <div className="mx-auto max-w-7xl p-6 md:p-10 space-y-8">
       <div>
         <h1 className="text-3xl font-bold text-gray-900">Admin Panel</h1>
         <p className="text-gray-500 mt-1">

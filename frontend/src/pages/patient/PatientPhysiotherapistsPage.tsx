@@ -27,8 +27,8 @@ export default function PatientPhysiotherapistsPage() {
     [physios]
   );
 
-  const activeCoach = useMemo(
-    () => list.find((p) => p.status === "ACTIVE") || null,
+  const activeCoaches = useMemo(
+    () => list.filter((p) => p.status === "ACTIVE"),
     [list]
   );
 
@@ -84,35 +84,42 @@ export default function PatientPhysiotherapistsPage() {
         </p>
       </div>
 
-      {/* Currently Assigned Physiotherapist + Pending Requests */}
+      {/* Currently Assigned Physiotherapists + Pending Requests */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
               <UserCheck className="w-5 h-5 text-emerald-600" />
-              Currently Assigned Physiotherapist
+              Assigned Physiotherapists
             </h2>
-            {activeCoach && (
+            {activeCoaches.length > 0 && (
               <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                Active
+                {activeCoaches.length} Active
               </span>
             )}
           </div>
 
-          {activeCoach ? (
-            <div className="p-4 rounded-lg bg-emerald-50/60 border border-emerald-200 flex items-start justify-between gap-4">
-              <div className="space-y-1">
-                <p className="text-base font-semibold text-gray-900">
-                  {activeCoach.full_name}
-                </p>
-                <p className="text-sm text-gray-600">{activeCoach.specialization}</p>
-                <p className="text-xs text-gray-500">
-                  {activeCoach.experience_years} years of experience
-                </p>
-              </div>
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 bg-white px-2.5 py-1 rounded-md border border-emerald-200">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Assigned Coach
-              </span>
+          {activeCoaches.length > 0 ? (
+            <div className="space-y-3">
+              {activeCoaches.map((coach) => (
+                <div
+                  key={coach.id}
+                  className="p-4 rounded-lg bg-emerald-50/60 border border-emerald-200 flex items-start justify-between gap-4"
+                >
+                  <div className="space-y-1">
+                    <p className="text-base font-semibold text-gray-900">
+                      {coach.full_name}
+                    </p>
+                    <p className="text-sm text-gray-600">{coach.specialization}</p>
+                    <p className="text-xs text-gray-500">
+                      {coach.experience_years} years of experience
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 bg-white px-2.5 py-1 rounded-md border border-emerald-200 shrink-0">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Active Coach
+                  </span>
+                </div>
+              ))}
             </div>
           ) : (
             <div className="p-4 rounded-lg bg-gray-50 border border-gray-200 text-sm text-gray-600">

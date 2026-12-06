@@ -9,6 +9,7 @@ import {
   ClipboardList,
   Cpu,
   Info,
+  Loader2,
   Play,
   Video,
   Volume2,
@@ -83,6 +84,10 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
   const [showResults, setShowResults] = useState(false);
   const [showReplay, setShowReplay] = useState(false);
   const [analysis, setAnalysis] = useState<any>(null);
+  const [isTargetReached, setIsTargetReached] = useState(false);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+
+  const targetReps = Math.max(1, Number(planItem?.target_reps) || 1);
 
   const st = useRef({
     state: "UP",
@@ -121,6 +126,17 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
   const rafRef = useRef<number | null>(null);
 
   const runningRef = useRef(false);
+  const targetCompletedRef = useRef(false);
+  const trailingFramesRef = useRef(0);
+  const stoppingRef = useRef(false);
+  const autoStopTimerRef = useRef<number | null>(null);
+
+  const clearAutoStopTimer = () => {
+    if (autoStopTimerRef.current !== null) {
+      window.clearTimeout(autoStopTimerRef.current);
+      autoStopTimerRef.current = null;
+    }
+  };
 
   const stopWebcamStream = () => {
     const stream = webcamRef.current?.video?.srcObject as MediaStream | null | undefined;
@@ -161,6 +177,7 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
 
   useEffect(() => {
     return () => {
+      clearAutoStopTimer();
       runningRef.current = false;
       if (rafRef.current) {
         cancelAnimationFrame(rafRef.current);
@@ -406,141 +423,171 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
           setExerciseState(st.current.state as "UP" | "MID" | "DOWN");
 
           const frameIssues: string[] = [];
-          if (!kneeStraight && smooth >= 15) {
-            frameIssues.push("KNEE_BENT");
-            if (st.current.repStarted) {
-              st.current.kneeBentDuringRep = true;
-              setCue("Keep your knee straight");
-              setCueType("bad");
-              speakVoice("Straighten your knee", "posture");
-            }
-          } else if (st.current.repStarted && st.current.peak < RAISE_ANGLE_THRESHOLD) {
-            frameIssues.push("SHALLOW");
-            if (!st.current.kneeBentDuringRep) {
-              setCue("Raise your leg higher");
-              setCueType("neutral");
-            }
-          } else if (
-            st.current.repStarted &&
-            !st.current.kneeBentDuringRep &&
-            smooth >= RAISE_ANGLE_THRESHOLD
-          ) {
-            setCue("Good height — lower slowly");
-            setCueType("good");
-          } else if (!st.current.repStarted && !st.current.lastRepQuality) {
-            setCue("");
-            setCueType("neutral");
-          }
-
-          if (!st.current.repStarted && (st.current.state === "MID" || st.current.state === "DOWN")) {
-            st.current.repStarted = true;
-            st.current.peak = 0;
-            st.current.kneeBentDuringRep = false;
-            st.current.repLeftFrames = 0;
-            st.current.repRightFrames = 0;
-            currentRepFramesRef.current = [];
-          }
-          if (st.current.repStarted) {
-            st.current.peak = Math.max(st.current.peak, smooth);
-            if (detectedSide === "LEFT") {
-              st.current.repLeftFrames += 1;
-            } else if (detectedSide === "RIGHT") {
-              st.current.repRightFrames += 1;
-            }
-            if (currentRepFramesRef.current.length < 600) {
-              currentRepFramesRef.current.push(
-                lm.map((p: any) => ({ x: p.x, y: p.y, z: p.z, visibility: p.visibility }))
-              );
-            }
-          }
-
-          if (st.current.state === "UP") {
-            st.current.upFrames += 1;
-            if (
-              st.current.repStarted &&
-              st.current.upFrames >= MIN_UP_FRAMES &&
-              st.current.peak >= SHALLOW_RAISE_THRESHOLD
-            ) {
-              st.current.reps += 1;
-              const completedRepNumber = st.current.reps;
-              setReps(completedRepNumber);
-
-              const completedSide: "LEFT" | "RIGHT" =
-                st.current.repLeftFrames >= st.current.repRightFrames ? "LEFT" : "RIGHT";
-              if (completedSide === "LEFT") {
-                st.current.leftReps += 1;
-                setLeftReps(st.current.leftReps);
-              } else {
-                st.current.rightReps += 1;
-                setRightReps(st.current.rightReps);
-              }
-
-              const repFramesSnapshot = [...currentRepFramesRef.current];
-              currentRepFramesRef.current = [];
-              st.current.repLeftFrames = 0;
-              st.current.repRightFrames = 0;
-              scoreCompletedRep(completedRepNumber, repFramesSnapshot, completedSide);
-
-              const isKneeBent = st.current.kneeBentDuringRep;
-              const isShallow = st.current.peak < RAISE_ANGLE_THRESHOLD;
-              const isBad = isKneeBent || isShallow;
-
-              if (isBad) {
-                st.current.badReps += 1;
-                st.current.lastRepQuality = "bad";
-                setBadReps(st.current.badReps);
-                setLastRepQuality("bad");
-                const reason =
-                  isKneeBent && isShallow
-                    ? "Knee bent & shallow raise"
-                    : isKneeBent
-                      ? "Keep your knee straight"
-                      : "Raise leg higher (reach 45 deg)";
-                setCue(`Fault detected: ${reason}`);
+          if (!targetCompletedRef.current) {
+            if (!kneeStraight && smooth >= 15) {
+              frameIssues.push("KNEE_BENT");
+              if (st.current.repStarted) {
+                st.current.kneeBentDuringRep = true;
+                setCue("Keep your knee straight");
                 setCueType("bad");
-
-                if (isKneeBent && isShallow) {
-                  speakVoice("Rep counted, straighten your knee and raise higher", "rep");
-                } else if (isKneeBent) {
-                  speakVoice("Rep counted, straighten your knee", "rep");
-                } else {
-                  speakVoice("Rep counted, raise your leg higher", "rep");
-                }
-              } else {
-                st.current.goodReps += 1;
-                st.current.lastRepQuality = "good";
-                setGoodReps(st.current.goodReps);
-                setLastRepQuality("good");
-                setCue(`Clean rep (Peak: ${Math.round(st.current.peak)}°)`);
-                setCueType("good");
-                speakVoice("Good leg raise", "rep");
+                speakVoice("Straighten your knee", "posture");
               }
-
-              st.current.repStarted = false;
+            } else if (st.current.repStarted && st.current.peak < RAISE_ANGLE_THRESHOLD) {
+              frameIssues.push("SHALLOW");
+              if (!st.current.kneeBentDuringRep) {
+                setCue("Raise your leg higher");
+                setCueType("neutral");
+              }
             } else if (
               st.current.repStarted &&
-              st.current.upFrames >= MIN_UP_FRAMES &&
-              st.current.peak < SHALLOW_RAISE_THRESHOLD
+              !st.current.kneeBentDuringRep &&
+              smooth >= RAISE_ANGLE_THRESHOLD
             ) {
-              st.current.repStarted = false;
+              setCue("Good height — lower slowly");
+              setCueType("good");
+            } else if (!st.current.repStarted && !st.current.lastRepQuality) {
+              setCue("");
+              setCueType("neutral");
+            }
+
+            if (!st.current.repStarted && (st.current.state === "MID" || st.current.state === "DOWN")) {
+              st.current.repStarted = true;
+              st.current.peak = 0;
+              st.current.kneeBentDuringRep = false;
               st.current.repLeftFrames = 0;
               st.current.repRightFrames = 0;
               currentRepFramesRef.current = [];
-              setCue("Raise your leg higher");
-              setCueType("warning");
-              speakVoice("Raise your leg higher", "posture");
             }
-          } else {
-            st.current.upFrames = 0;
+            if (st.current.repStarted) {
+              st.current.peak = Math.max(st.current.peak, smooth);
+              if (detectedSide === "LEFT") {
+                st.current.repLeftFrames += 1;
+              } else if (detectedSide === "RIGHT") {
+                st.current.repRightFrames += 1;
+              }
+              if (currentRepFramesRef.current.length < 600) {
+                currentRepFramesRef.current.push(
+                  lm.map((p: any) => ({ x: p.x, y: p.y, z: p.z, visibility: p.visibility }))
+                );
+              }
+            }
+
+            if (st.current.state === "UP") {
+              st.current.upFrames += 1;
+              if (
+                st.current.repStarted &&
+                st.current.upFrames >= MIN_UP_FRAMES &&
+                st.current.peak >= SHALLOW_RAISE_THRESHOLD
+              ) {
+                st.current.reps += 1;
+                const completedRepNumber = st.current.reps;
+                setReps(completedRepNumber);
+
+                const completedSide: "LEFT" | "RIGHT" =
+                  st.current.repLeftFrames >= st.current.repRightFrames ? "LEFT" : "RIGHT";
+                if (completedSide === "LEFT") {
+                  st.current.leftReps += 1;
+                  setLeftReps(st.current.leftReps);
+                } else {
+                  st.current.rightReps += 1;
+                  setRightReps(st.current.rightReps);
+                }
+
+                const repFramesSnapshot = [...currentRepFramesRef.current];
+                currentRepFramesRef.current = [];
+                st.current.repLeftFrames = 0;
+                st.current.repRightFrames = 0;
+                scoreCompletedRep(completedRepNumber, repFramesSnapshot, completedSide);
+
+                const isKneeBent = st.current.kneeBentDuringRep;
+                const isShallow = st.current.peak < RAISE_ANGLE_THRESHOLD;
+                const isBad = isKneeBent || isShallow;
+                const reachedTarget = completedRepNumber >= targetReps;
+
+                if (isBad) {
+                  st.current.badReps += 1;
+                  st.current.lastRepQuality = "bad";
+                  setBadReps(st.current.badReps);
+                  setLastRepQuality("bad");
+                  if (!reachedTarget) {
+                    const reason =
+                      isKneeBent && isShallow
+                        ? "Knee bent & shallow raise"
+                        : isKneeBent
+                          ? "Keep your knee straight"
+                          : "Raise leg higher (reach 45 deg)";
+                    setCue(`Fault detected: ${reason}`);
+                    setCueType("bad");
+
+                    if (isKneeBent && isShallow) {
+                      speakVoice("Rep counted, straighten your knee and raise higher", "rep");
+                    } else if (isKneeBent) {
+                      speakVoice("Rep counted, straighten your knee", "rep");
+                    } else {
+                      speakVoice("Rep counted, raise your leg higher", "rep");
+                    }
+                  }
+                } else {
+                  st.current.goodReps += 1;
+                  st.current.lastRepQuality = "good";
+                  setGoodReps(st.current.goodReps);
+                  setLastRepQuality("good");
+                  if (!reachedTarget) {
+                    setCue(`Clean rep (Peak: ${Math.round(st.current.peak)}°)`);
+                    setCueType("good");
+                    speakVoice("Good leg raise", "rep");
+                  }
+                }
+
+                st.current.repStarted = false;
+
+                if (reachedTarget) {
+                  targetCompletedRef.current = true;
+                  trailingFramesRef.current = 0;
+                  setIsTargetReached(true);
+                  setCue("Target reached! Analyzing session...");
+                  setCueType("good");
+                  speakVoice("Target reached! Great job. Analyzing your session.", "rep");
+                  clearAutoStopTimer();
+                  autoStopTimerRef.current = window.setTimeout(() => {
+                    autoStopTimerRef.current = null;
+                    void handleStop();
+                  }, 1500);
+                }
+              } else if (
+                st.current.repStarted &&
+                st.current.upFrames >= MIN_UP_FRAMES &&
+                st.current.peak < SHALLOW_RAISE_THRESHOLD
+              ) {
+                st.current.repStarted = false;
+                st.current.repLeftFrames = 0;
+                st.current.repRightFrames = 0;
+                currentRepFramesRef.current = [];
+                setCue("Raise your leg higher");
+                setCueType("warning");
+                speakVoice("Raise your leg higher", "posture");
+              }
+            } else {
+              st.current.upFrames = 0;
+            }
           }
 
           const t = (performance.now() - startTs.current) / 1000;
-          if (replayFrames.current.length % 2 === 0) {
-            replayFrames.current.push({ abduction: smooth, issues: frameIssues, timestamp: t });
-          }
-          if (landmarksBuf.current.length < 3000) {
+          if (!targetCompletedRef.current) {
+            if (replayFrames.current.length % 2 === 0) {
+              replayFrames.current.push({ abduction: smooth, issues: frameIssues, timestamp: t });
+            }
+            if (landmarksBuf.current.length < 3000) {
+              landmarksBuf.current.push(
+                lm.map((p: any) => ({ x: p.x, y: p.y, z: p.z, visibility: p.visibility }))
+              );
+              timestampsBuf.current.push(t);
+            }
+          } else if (trailingFramesRef.current < 15 && landmarksBuf.current.length < 3000) {
+            // Capture a short tail of UP frames so the backend's 7-frame smoother registers the final rep cleanly.
+            trailingFramesRef.current += 1;
             landmarksBuf.current.push(
-              lm.map((p: any) => ({ x: p.x, y: p.y, z: p.z, visibility: p.visibility }))
+              lm.map((p) => ({ x: p.x, y: p.y, z: p.z, visibility: p.visibility }))
             );
             timestampsBuf.current.push(t);
           }
@@ -552,6 +599,10 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
   };
 
   const handleStart = () => {
+    clearAutoStopTimer();
+    targetCompletedRef.current = false;
+    trailingFramesRef.current = 0;
+    stoppingRef.current = false;
     runningRef.current = true;
     st.current = {
       state: "UP",
@@ -600,14 +651,20 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
     setLastRepQuality(null);
     setCue("");
     setCueType("neutral");
+    setIsTargetReached(false);
+    setIsAnalyzing(false);
     setIsRunning(true);
     speakVoice("Exercise started", "rep");
     rafRef.current = requestAnimationFrame(processFrame);
   };
 
   const handleStop = async () => {
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
+    clearAutoStopTimer();
     runningRef.current = false;
     setIsRunning(false);
+    setIsAnalyzing(true);
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -639,7 +696,27 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
     } catch (err: any) {
       toast.error(err.response?.data?.detail || "Analysis failed");
       onComplete();
+    } finally {
+      setIsAnalyzing(false);
     }
+  };
+
+  const handleCancel = () => {
+    if (isAnalyzing) return;
+    clearAutoStopTimer();
+    stoppingRef.current = true;
+    runningRef.current = false;
+    setIsRunning(false);
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    drawingUtilsRef.current = null;
+    stopWebcamStream();
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    onComplete();
   };
 
   if (showReplay) {
@@ -871,7 +948,6 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
     );
   }
 
-  const targetReps = Math.max(planItem?.target_reps || 1, 1);
   const repProgressPct = Math.min(100, Math.round((reps / targetReps) * 100));
 
   return (
@@ -956,19 +1032,39 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
               style={{ transform: "scaleX(-1)" }}
             />
 
-            {/* Top-Center: Front-view / Ready Guidance */}
+            {/* Top-Center: Front-view / Ready / Target Reached Guidance */}
             <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 pointer-events-none">
-              <div
-                className={`px-3.5 py-1 rounded-full text-xs font-semibold backdrop-blur-md border shadow-md whitespace-nowrap inline-flex items-center gap-1.5 ${
-                  !ready
-                    ? "bg-yellow-500/90 text-black border-yellow-300"
-                    : "bg-black/70 text-gray-200 border-white/15"
-                }`}
-              >
-                {!ready && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
-                {!ready ? readyMsg : "Front view: face the camera with feet together"}
-              </div>
+              {isTargetReached && !isAnalyzing ? (
+                <div className="px-4 py-1.5 rounded-full text-xs font-semibold backdrop-blur-md border shadow-md whitespace-nowrap inline-flex items-center gap-1.5 bg-emerald-600/95 text-white border-emerald-300">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  Target reached ({reps} / {targetReps}) — Finishing &amp; analyzing...
+                </div>
+              ) : (
+                <div
+                  className={`px-3.5 py-1 rounded-full text-xs font-semibold backdrop-blur-md border shadow-md whitespace-nowrap inline-flex items-center gap-1.5 ${
+                    !ready
+                      ? "bg-yellow-500/90 text-black border-yellow-300"
+                      : "bg-black/70 text-gray-200 border-white/15"
+                  }`}
+                >
+                  {!ready && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
+                  {!ready ? readyMsg : "Front view: face the camera with feet together"}
+                </div>
+              )}
             </div>
+
+            {/* Analyzing Overlay */}
+            {isAnalyzing && (
+              <div className="absolute inset-0 z-20 bg-black/75 backdrop-blur-sm flex flex-col items-center justify-center gap-3 text-white p-6 text-center">
+                <Loader2 className="w-9 h-9 animate-spin text-emerald-400" />
+                <div>
+                  <p className="text-base font-semibold">Analyzing Your Workout...</p>
+                  <p className="text-xs text-gray-300 mt-1">
+                    Running NeuralStride rule engine &amp; CNN-LSTM quality evaluation
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Top-Right: FPS Badge */}
             <div className="absolute top-3 right-3 z-10 bg-black/75 text-emerald-300 px-2.5 py-1 rounded-lg text-xs font-mono font-bold border border-white/15 backdrop-blur-md">
@@ -976,8 +1072,8 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
             </div>
 
             {/* Bottom-Right Controls */}
-            <div className="absolute bottom-4 right-4">
-              {!isRunning ? (
+            <div className="absolute bottom-4 right-4 z-10">
+              {!isRunning && !isAnalyzing ? (
                 <Button
                   onClick={handleStart}
                   className="!bg-green-600 !text-white hover:!bg-green-700 shadow-lg"
@@ -987,9 +1083,11 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
               ) : (
                 <Button
                   onClick={handleStop}
-                  className="!bg-red-600 !text-white hover:!bg-red-700 shadow-lg"
+                  disabled={isAnalyzing}
+                  className="!bg-red-600 !text-white hover:!bg-red-700 shadow-lg gap-1.5"
                 >
-                  Finish & Analyze
+                  {isAnalyzing && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {isAnalyzing ? "Analyzing..." : "Finish & Analyze"}
                 </Button>
               )}
             </div>
@@ -1272,8 +1370,9 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
       </div>
 
       <button
-        onClick={onComplete}
-        className="mt-5 text-white/60 hover:text-white text-sm underline"
+        onClick={handleCancel}
+        disabled={isAnalyzing}
+        className="mt-5 text-white/60 hover:text-white text-sm underline disabled:opacity-40 disabled:pointer-events-none"
       >
         Cancel Workout
       </button>

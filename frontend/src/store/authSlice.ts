@@ -23,6 +23,9 @@ const authSlice = createSlice({
       state.accessToken = action.payload.accessToken;
       state.status = "authenticated";
     },
+    updateUser(state, action: PayloadAction<UserRead>) {
+      state.user = action.payload;
+    },
     markUnauthenticated(state) {
       state.status = "unauthenticated";
     },
@@ -34,5 +37,6 @@ const authSlice = createSlice({
   },
 });
 
-export const { setAccessToken, setCredentials, markUnauthenticated, logout } = authSlice.actions;
+export const { setAccessToken, setCredentials, updateUser, markUnauthenticated, logout } =
+  authSlice.actions;
 export default authSlice.reducer;

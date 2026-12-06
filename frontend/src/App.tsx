@@ -12,9 +12,11 @@ import RegisterProfessionalPage from "@/pages/auth/RegisterProfessionalPage";
 import PatientDashboard from "@/pages/patient/PatientDashboard";
 import PatientPhysiotherapistsPage from "@/pages/patient/PatientPhysiotherapistsPage";
 import PatientProgressPage from "@/pages/patient/PatientProgressPage";
+import PatientAboutUsPage from "@/pages/patient/PatientAboutUsPage";
 import PhysioDashboard from "@/pages/physio/PhysioDashboard";
 import DoctorDashboard from "@/pages/doctor/DoctorDashboard";
 import AdminDashboard from "@/pages/admin/AdminDashboard";
+import ProfilePage from "@/pages/common/ProfilePage";
 import ForbiddenPage from "@/pages/errors/ForbiddenPage";
 import NotFoundPage from "@/pages/errors/NotFoundPage";
 
@@ -43,10 +45,13 @@ export default function App() {
 
       <Route element={<ProtectedRoute />}>
         <Route element={<ProtectedLayout />}>
+          <Route path="/profile" element={<ProfilePage />} />
+
           <Route element={<RoleRoute roles={["PATIENT"]} />}>
             <Route path="/patient" element={<PatientDashboard />} />
             <Route path="/patient/physiotherapists" element={<PatientPhysiotherapistsPage />} />
             <Route path="/patient/progress" element={<PatientProgressPage />} />
+            <Route path="/patient/about" element={<PatientAboutUsPage />} />
           </Route>
 
           <Route element={<RoleRoute roles={["PHYSIOTHERAPIST"]} />}>

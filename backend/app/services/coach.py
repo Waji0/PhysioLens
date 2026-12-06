@@ -372,15 +372,8 @@ async def respond_to_request(
         raise HTTPException(404, "Pending request not found")
 
     if accept:
-        # Expire any previous active coach for this patient when switching to a newly accepted physio
-        prev_stmt = select(CoachAssignment).where(
-            CoachAssignment.patient_id == assignment.patient_id,
-            CoachAssignment.status == AssignmentStatus.ACTIVE,
-            CoachAssignment.id != assignment.id,
-        )
-        for prev in (await db.execute(prev_stmt)).scalars().all():
-            prev.status = AssignmentStatus.EXPIRED
-            prev.responded_at = datetime.now(timezone.utc)
+        # Allow multiple active physiotherapists per patient so each therapist
+        # can manage their own rehabilitation plan(s) for the patient.
         assignment.status = AssignmentStatus.ACTIVE
     else:
         assignment.status = AssignmentStatus.CANCELLED

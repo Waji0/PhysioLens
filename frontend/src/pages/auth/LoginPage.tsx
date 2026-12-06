@@ -3,8 +3,9 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useState } from "react";
 import { useNavigate, Link, useLocation } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button, Input, Label } from "@/components/ui";
-import { authApi, roleHome } from "@/api/auth";
+import { authApi, canRoleAccessPath, roleHome } from "@/api/auth";
 import { useAppDispatch } from "@/store";
 import { setCredentials, setAccessToken } from "@/store/authSlice";
 import { saveRefreshToken } from "@/lib/tokenStorage";
@@ -23,6 +24,7 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const dispatch = useAppDispatch();
+  const queryClient = useQueryClient();
   
   // FYP Specific States
   const [pendingApproval, setPendingApproval] = useState(false);
@@ -41,17 +43,25 @@ export default function LoginPage() {
       dispatch(setAccessToken(tokens.access_token));
 
       // 2. Fetch user profile
+      queryClient.clear();
       const user = await authApi.me();
       dispatch(setCredentials({ user, accessToken: tokens.access_token }));
 
       toast.success(`Welcome back, ${user.full_name}!`);
       
-      // 3. Redirect to role-specific dashboard
-      const from = location.state?.from?.pathname || roleHome(user.role);
-      navigate(from, { replace: true });
+      // 3. Redirect to requested path only if permitted for this role, otherwise role home
+      const requestedPath = (
+        location.state as { from?: { pathname?: string } } | null
+      )?.from?.pathname;
+      const destination = canRoleAccessPath(user.role, requestedPath)
+        ? requestedPath!
+        : roleHome(user.role);
+      navigate(destination, { replace: true });
 
-    } catch (err: any) {
-      const detail = err.response?.data?.detail || "Login failed";
+    } catch (err: unknown) {
+      const detail =
+        (err as { response?: { data?: { detail?: string } } })?.response?.data
+          ?.detail || "Login failed";
       
       if (typeof detail === "string") {
         if (detail.includes("pending admin approval")) {

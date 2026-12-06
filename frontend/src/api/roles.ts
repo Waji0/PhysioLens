@@ -109,13 +109,36 @@ export const useCoachDirectory = () =>
 export const useExerciseLibrary = () =>
   useQuery({ queryKey: ["exerciseLibrary"], queryFn: () => api.get("/plans/exercise-library").then((r) => r.data) });
 
+// NEW: Patient plans for Physio
+export const usePhysioPatientPlans = (patientId: string | null) =>
+  useQuery({
+    queryKey: ["physioPatientPlans", patientId],
+    queryFn: () => api.get(`/plans/patients/${patientId}/plans`).then((r) => r.data),
+    enabled: !!patientId,
+  });
+
 // NEW: Create plan
 export const useCreatePlan = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ patientId, body }: { patientId: string; body: any }) =>
+    mutationFn: ({ patientId, body }: { patientId: string; body: unknown }) =>
       api.post(`/plans/patients/${patientId}/plans`, body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["patientPlans"] }),
+    onSuccess: (_data, variables) => {
+      qc.invalidateQueries({ queryKey: ["patientPlans"] });
+      qc.invalidateQueries({ queryKey: ["physioPatientPlans", variables.patientId] });
+    },
+  });
+};
+
+// NEW: Archive / deactivate plan
+export const useDeactivatePlan = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (planId: string) => api.delete(`/plans/${planId}`).then((r) => r.data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["physioPatientPlans"] });
+      qc.invalidateQueries({ queryKey: ["patientPlans"] });
+    },
   });
 };
 

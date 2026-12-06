@@ -17,7 +17,7 @@ export default function AdminPatientDetail() {
     : 0;
 
   return (
-    <div className="min-h-screen bg-gray-50 p-6 md:p-10 space-y-8">
+    <div className="mx-auto max-w-7xl p-6 md:p-10 space-y-8">
       <div>
         <Link to="/admin/patients" className="text-sm text-blue-600 hover:underline inline-flex items-center gap-1">
           <ArrowLeft className="w-4 h-4" /> Back to patients

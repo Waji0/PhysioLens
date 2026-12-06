@@ -3,12 +3,13 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 from fastapi import HTTPException, status
 from uuid import UUID
 
 from app.models.user import User, PatientProfile, PhysiotherapistProfile, OrthopedicDoctorProfile, UserRole, ApprovalStatus
 from app.models.auth import EmailVerificationToken, RefreshSession
-from app.schemas.user import PatientCreate, PhysioCreate, DoctorCreate
+from app.schemas.user import PatientCreate, PhysioCreate, DoctorCreate, UserProfileUpdate
 from app.core.security import (
     get_password_hash, verify_password, create_access_token, 
     create_refresh_token, get_token_hash, create_email_verification_token
@@ -316,6 +317,112 @@ async def revoke_all_sessions(db: AsyncSession, user_id):
     for session in sessions:
         session.revoked_at = datetime.now(timezone.utc)
 
+    await db.commit()
+    return True
+
+
+async def get_user_profile(db: AsyncSession, user_id: UUID) -> User:
+    stmt = (
+        select(User)
+        .where(User.id == user_id)
+        .options(
+            selectinload(User.patient_profile),
+            selectinload(User.physio_profile),
+            selectinload(User.doctor_profile),
+        )
+    )
+    result = await db.execute(stmt)
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return user
+
+
+async def update_user_profile(
+    db: AsyncSession,
+    user_id: UUID,
+    data: UserProfileUpdate,
+) -> User:
+    user = await get_user_profile(db, user_id)
+    fields = data.model_fields_set
+
+    if "full_name" in fields and data.full_name is not None:
+        cleaned_name = data.full_name.strip()
+        if not cleaned_name:
+            raise HTTPException(status_code=400, detail="Full name cannot be empty")
+        user.full_name = cleaned_name
+
+    if "mobile" in fields:
+        cleaned_mobile = data.mobile.strip() if data.mobile and data.mobile.strip() else None
+        if cleaned_mobile and cleaned_mobile != user.mobile:
+            existing = await db.execute(
+                select(User).where(User.mobile == cleaned_mobile, User.id != user.id)
+            )
+            if existing.scalar_one_or_none():
+                raise HTTPException(status_code=400, detail="Mobile number is already in use")
+        user.mobile = cleaned_mobile
+
+    if "address" in fields:
+        user.address = data.address.strip() if data.address and data.address.strip() else None
+
+    if "dob" in fields:
+        user.dob = data.dob
+
+    if "gender" in fields:
+        user.gender = data.gender.strip() if data.gender and data.gender.strip() else None
+
+    # Role-specific profile updates
+    if user.role == UserRole.PATIENT and user.patient_profile:
+        if "emergency_contact" in fields:
+            ec = data.emergency_contact
+            user.patient_profile.emergency_contact = ec.strip() if ec and ec.strip() else None
+        if "medical_history" in fields and data.medical_history is not None:
+            user.patient_profile.medical_history = [
+                item.strip() for item in data.medical_history if item and item.strip()
+            ]
+
+    elif user.role == UserRole.PHYSIOTHERAPIST and user.physio_profile:
+        if "specialization" in fields and data.specialization is not None:
+            cleaned_spec = data.specialization.strip()
+            if not cleaned_spec:
+                raise HTTPException(status_code=400, detail="Specialization cannot be empty")
+            user.physio_profile.specialization = cleaned_spec
+        if "experience_years" in fields and data.experience_years is not None:
+            user.physio_profile.experience_years = data.experience_years
+        if "is_accepting_patients" in fields and data.is_accepting_patients is not None:
+            user.physio_profile.is_accepting_patients = data.is_accepting_patients
+
+    elif user.role == UserRole.ORTHOPEDIC_DOCTOR and user.doctor_profile:
+        if "specialization" in fields and data.specialization is not None:
+            cleaned_spec = data.specialization.strip()
+            if not cleaned_spec:
+                raise HTTPException(status_code=400, detail="Specialization cannot be empty")
+            user.doctor_profile.specialization = cleaned_spec
+        if "hospital_affiliation" in fields:
+            hosp = data.hospital_affiliation
+            user.doctor_profile.hospital_affiliation = (
+                hosp.strip() if hosp and hosp.strip() else None
+            )
+
+    await db.commit()
+    return await get_user_profile(db, user_id)
+
+
+async def change_user_password(
+    db: AsyncSession,
+    user: User,
+    current_password: str,
+    new_password: str,
+) -> bool:
+    if not verify_password(current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    if current_password == new_password:
+        raise HTTPException(
+            status_code=400,
+            detail="New password must be different from your current password",
+        )
+
+    user.password_hash = get_password_hash(new_password)
     await db.commit()
     return True
 

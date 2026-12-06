@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { Archive, ClipboardList, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAppSelector } from "@/store";
 import { Button } from "@/components/ui";
@@ -9,9 +9,44 @@ import {
   useMyPatientsPhysio,
   useRespondRequest,
   usePhysioPatientHistory,
+  usePhysioPatientPlans,
   useExerciseLibrary,
   useCreatePlan,
+  useDeactivatePlan,
 } from "@/api/roles";
+
+interface ExerciseOption {
+  id: string;
+  name: string;
+}
+
+interface PhysioPatient {
+  patient_id: string;
+  full_name: string;
+  email: string;
+}
+
+interface PendingCoachRequest {
+  id: string;
+  patient_name: string;
+}
+
+interface PatientPlanItem {
+  id: string;
+  target_reps: number;
+  target_sets: number;
+  exercise?: { id: string; name: string };
+}
+
+interface PatientPlan {
+  id: string;
+  title: string;
+  created_by_id: string;
+  created_by_name?: string | null;
+  duration_weeks?: number | null;
+  scheduled_time?: string | null;
+  items: PatientPlanItem[];
+}
 
 const ALLOWED_EXERCISES = ["Leg Raise", "Squat", "Bicep Curl"];
 
@@ -35,15 +70,18 @@ function PlanDesigner({
 
   const selectableExercises = useMemo(() => {
     const allowedSet = new Set(ALLOWED_EXERCISES.map((n) => n.toLowerCase()));
-    return (library || [])
-      .filter((ex: any) => allowedSet.has(String(ex.name || "").toLowerCase()))
+    return ((library || []) as ExerciseOption[])
+      .filter((ex) => allowedSet.has(String(ex.name || "").toLowerCase()))
       .sort(
-        (a: any, b: any) =>
+        (a, b) =>
           ALLOWED_EXERCISES.indexOf(a.name) - ALLOWED_EXERCISES.indexOf(b.name)
       );
   }, [library]);
 
-  const setItem = (i: number, patch: any) =>
+  const setItem = (
+    i: number,
+    patch: Partial<{ exercise_id: string; target_reps: number; target_sets: number }>
+  ) =>
     setItems((prev) =>
       prev.map((it, idx) => (idx === i ? { ...it, ...patch } : it))
     );
@@ -115,7 +153,7 @@ function PlanDesigner({
                 className="w-full h-10 rounded-md border border-gray-300 px-2 text-sm"
               >
                 <option value="">Select exercise...</option>
-                {selectableExercises.map((ex: any) => (
+                {selectableExercises.map((ex) => (
                   <option key={ex.id} value={ex.id}>
                     {ex.name}
                   </option>
@@ -191,11 +229,32 @@ export default function PhysioDashboard() {
   const { data: requests } = usePendingRequests();
   const { data: patients } = useMyPatientsPhysio();
   const respond = useRespondRequest();
+  const deactivatePlan = useDeactivatePlan();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [designFor, setDesignFor] = useState<{ id: string; name: string } | null>(null);
   const { data: history } = usePhysioPatientHistory(selectedId);
+  const { data: selectedPatientPlans } = usePhysioPatientPlans(selectedId);
 
-  const selectedPatient = patients?.find((p: any) => p.patient_id === selectedId);
+  const patientList = (patients || []) as PhysioPatient[];
+  const requestList = (requests || []) as PendingCoachRequest[];
+  const planList = (selectedPatientPlans || []) as PatientPlan[];
+  const selectedPatient = patientList.find((p) => p.patient_id === selectedId);
+
+  const handleArchivePlan = (plan: PatientPlan) => {
+    const confirmed = window.confirm(
+      `Archive "${plan.title}"? Past session history will be kept, and the plan will be removed from the patient's active list.`
+    );
+    if (!confirmed) return;
+    deactivatePlan.mutate(plan.id, {
+      onSuccess: () => toast.success(`Archived "${plan.title}".`),
+      onError: (err: unknown) => {
+        const msg =
+          (err as { response?: { data?: { detail?: string } } })?.response?.data
+            ?.detail || "Failed to archive plan";
+        toast.error(msg);
+      },
+    });
+  };
 
   const handleRespond = (id: string, accept: boolean) => {
     respond.mutate(
@@ -208,7 +267,7 @@ export default function PhysioDashboard() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 p-6 md:p-10 space-y-8">
+    <div className="mx-auto max-w-7xl p-6 md:p-10 space-y-8">
       <div>
         <h1 className="text-3xl font-bold text-gray-900">
           Physiotherapist Panel
@@ -220,13 +279,13 @@ export default function PhysioDashboard() {
         {/* Left column */}
         <div className="space-y-8">
           {/* Pending requests */}
-          <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
+          <div id="physio-requests" className="scroll-mt-24 bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
             <h2 className="text-xl font-semibold mb-4">Patient Requests</h2>
             {(!requests || requests.length === 0) && (
               <p className="text-sm text-gray-500">No pending requests.</p>
             )}
             <div className="space-y-3">
-              {requests?.map((r: any) => (
+              {requestList.map((r) => (
                 <div
                   key={r.id}
                   className="flex items-center justify-between p-3 bg-yellow-50 border border-yellow-100 rounded-lg"
@@ -252,13 +311,13 @@ export default function PhysioDashboard() {
           </div>
 
           {/* My patients */}
-          <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
+          <div id="physio-patients" className="scroll-mt-24 bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
             <h2 className="text-xl font-semibold mb-4">My Patients</h2>
             {(!patients || patients.length === 0) && (
               <p className="text-sm text-gray-500">No active patients yet.</p>
             )}
             <div className="space-y-2">
-              {patients?.map((p: any) => (
+              {patientList.map((p) => (
                 <div
                   key={p.patient_id}
                   className="w-full text-left p-3 rounded-lg border bg-gray-50 border-gray-100"
@@ -289,19 +348,119 @@ export default function PhysioDashboard() {
           </div>
         </div>
 
-        {/* Right column: selected patient analytics */}
-        <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm h-fit">
-          <h2 className="text-xl font-semibold mb-4">
-            {selectedPatient
-              ? `Progress: ${selectedPatient.full_name}`
-              : "Patient Progress"}
-          </h2>
-          {selectedId ? (
-            <PatientHistoryChart history={history || []} />
-          ) : (
-            <p className="text-sm text-gray-500">
-              Select a patient to view their recovery graphs.
-            </p>
+        {/* Right column: selected patient plans & analytics */}
+        <div className="space-y-8">
+          <div id="physio-progress" className="scroll-mt-24 bg-white p-6 rounded-xl border border-gray-200 shadow-sm h-fit">
+            <h2 className="text-xl font-semibold mb-4">
+              {selectedPatient
+                ? `Progress: ${selectedPatient.full_name}`
+                : "Patient Progress"}
+            </h2>
+            {selectedId ? (
+              <PatientHistoryChart history={history || []} />
+            ) : (
+              <p className="text-sm text-gray-500">
+                Select a patient to view their recovery graphs.
+              </p>
+            )}
+          </div>
+
+          {selectedPatient && (
+            <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-semibold text-gray-900 flex items-center gap-2">
+                    <ClipboardList className="w-5 h-5 text-emerald-600" />
+                    Active Exercise Plans
+                  </h2>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Manage active plans assigned to {selectedPatient.full_name}.
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    setDesignFor({
+                      id: selectedPatient.patient_id,
+                      name: selectedPatient.full_name,
+                    })
+                  }
+                  className="gap-1.5 shrink-0"
+                >
+                  <Plus className="w-4 h-4" /> New Plan
+                </Button>
+              </div>
+
+              {planList.length === 0 ? (
+                <p className="text-sm text-gray-500">
+                  No active exercise plans assigned yet.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {planList.map((plan) => {
+                    const isMine = user?.id === plan.created_by_id;
+                    return (
+                      <div
+                        key={plan.id}
+                        className="p-4 rounded-lg border border-gray-200 bg-gray-50 space-y-2.5"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="font-semibold text-gray-900">
+                                {plan.title}
+                              </h3>
+                              <span
+                                className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                                  isMine
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    : "bg-blue-50 text-blue-700 border-blue-200"
+                                }`}
+                              >
+                                {isMine
+                                  ? "Created by you"
+                                  : `Assigned by ${plan.created_by_name || "another therapist"}`}
+                              </span>
+                            </div>
+                            <p className="text-xs text-gray-500 mt-0.5">
+                              {plan.duration_weeks
+                                ? `${plan.duration_weeks} week program`
+                                : "Ongoing program"}
+                              {plan.scheduled_time
+                                ? ` • Scheduled at ${String(plan.scheduled_time).slice(0, 5)}`
+                                : ""}
+                            </p>
+                          </div>
+
+                          {isMine && (
+                            <Button
+                              variant="outline"
+                              onClick={() => handleArchivePlan(plan)}
+                              disabled={deactivatePlan.isPending}
+                              className="!py-1.5 !px-2.5 text-xs text-red-600 hover:text-red-700 hover:border-red-300 gap-1 shrink-0"
+                            >
+                              <Archive className="w-3.5 h-3.5" />
+                              Archive
+                            </Button>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {(plan.items || []).map((it) => (
+                            <span
+                              key={it.id}
+                              className="text-xs px-2.5 py-1 rounded-md bg-white border border-gray-200 text-gray-700"
+                            >
+                              {it.exercise?.name || "Exercise"} ({it.target_sets}×{it.target_reps})
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>

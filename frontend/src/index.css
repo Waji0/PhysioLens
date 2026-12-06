@@ -1,3 +1,204 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Global dark-mode polish for dashboard pages & charts */
+html.dark body {
+  background-color: #020617;
+  color: #f1f5f9;
+}
+
+/* Base surfaces (skip elements that specify an explicit dark:bg-* class) */
+html.dark .bg-white:not([class*="dark:bg-"]) {
+  background-color: #0f172a;
+}
+
+html.dark .bg-gray-50:not([class*="dark:bg-"]) {
+  background-color: #1e293b;
+}
+
+html.dark .bg-gray-100:not([class*="dark:bg-"]) {
+  background-color: #1e293b;
+}
+
+html.dark .bg-gray-200:not([class*="dark:bg-"]) {
+  background-color: #334155;
+}
+
+/* Pastel status cards & callouts */
+html.dark .bg-blue-50:not([class*="dark:bg-"]) {
+  background-color: rgba(30, 58, 138, 0.28);
+}
+
+html.dark .bg-emerald-50:not([class*="dark:bg-"]),
+html.dark .bg-green-50:not([class*="dark:bg-"]) {
+  background-color: rgba(6, 78, 59, 0.28);
+}
+
+html.dark .bg-emerald-50\/40:not([class*="dark:bg-"]),
+html.dark .bg-emerald-50\/60:not([class*="dark:bg-"]) {
+  background-color: rgba(6, 78, 59, 0.22);
+}
+
+html.dark .bg-yellow-50:not([class*="dark:bg-"]) {
+  background-color: rgba(113, 63, 18, 0.28);
+}
+
+html.dark .bg-yellow-100:not([class*="dark:bg-"]) {
+  background-color: rgba(133, 77, 14, 0.35);
+}
+
+html.dark .bg-red-50:not([class*="dark:bg-"]) {
+  background-color: rgba(127, 29, 29, 0.28);
+}
+
+html.dark .bg-indigo-50:not([class*="dark:bg-"]) {
+  background-color: rgba(49, 46, 129, 0.28);
+}
+
+html.dark .bg-purple-50:not([class*="dark:bg-"]) {
+  background-color: rgba(88, 28, 135, 0.28);
+}
+
+html.dark .bg-cyan-50:not([class*="dark:bg-"]) {
+  background-color: rgba(22, 78, 99, 0.28);
+}
+
+html.dark .bg-green-100:not([class*="dark:bg-"]) {
+  background-color: rgba(6, 95, 70, 0.35);
+}
+
+/* Hover backgrounds */
+html.dark .hover\:bg-gray-50:hover:not([class*="dark:hover:bg-"]),
+html.dark .hover\:bg-gray-100:hover:not([class*="dark:hover:bg-"]) {
+  background-color: #334155;
+}
+
+html.dark .hover\:bg-blue-50:hover:not([class*="dark:hover:bg-"]) {
+  background-color: rgba(30, 64, 175, 0.32);
+}
+
+/* Borders */
+html.dark .border-gray-200:not([class*="dark:border-"]) {
+  border-color: #1e293b;
+}
+
+html.dark .border-gray-300:not([class*="dark:border-"]) {
+  border-color: #334155;
+}
+
+html.dark .border-gray-100:not([class*="dark:border-"]),
+html.dark .border-gray-50:not([class*="dark:border-"]) {
+  border-color: #1e293b;
+}
+
+html.dark .border-blue-100:not([class*="dark:border-"]),
+html.dark .border-blue-200:not([class*="dark:border-"]),
+html.dark .border-blue-300:not([class*="dark:border-"]) {
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+html.dark .border-emerald-200:not([class*="dark:border-"]),
+html.dark .border-green-200:not([class*="dark:border-"]) {
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+html.dark .border-yellow-100:not([class*="dark:border-"]),
+html.dark .border-yellow-200:not([class*="dark:border-"]) {
+  border-color: rgba(234, 179, 8, 0.35);
+}
+
+html.dark .border-red-100:not([class*="dark:border-"]),
+html.dark .border-red-200:not([class*="dark:border-"]) {
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+html.dark .border-indigo-100:not([class*="dark:border-"]),
+html.dark .border-indigo-200:not([class*="dark:border-"]) {
+  border-color: rgba(99, 102, 241, 0.35);
+}
+
+html.dark .border-purple-100:not([class*="dark:border-"]),
+html.dark .border-purple-200:not([class*="dark:border-"]) {
+  border-color: rgba(168, 85, 247, 0.35);
+}
+
+/* Text hierarchy */
+html.dark .text-gray-900:not([class*="dark:text-"]) {
+  color: #f8fafc;
+}
+
+html.dark .text-gray-800:not([class*="dark:text-"]) {
+  color: #e2e8f0;
+}
+
+html.dark .text-gray-700:not([class*="dark:text-"]) {
+  color: #cbd5e1;
+}
+
+html.dark .text-gray-600:not([class*="dark:text-"]) {
+  color: #94a3b8;
+}
+
+html.dark .text-gray-500:not([class*="dark:text-"]) {
+  color: #94a3b8;
+}
+
+html.dark .text-gray-400:not([class*="dark:text-"]) {
+  color: #64748b;
+}
+
+html.dark .text-indigo-900:not([class*="dark:text-"]) {
+  color: #e0e7ff;
+}
+
+html.dark .text-yellow-800:not([class*="dark:text-"]) {
+  color: #fde68a;
+}
+
+html.dark .text-emerald-700:not([class*="dark:text-"]),
+html.dark .text-green-700:not([class*="dark:text-"]) {
+  color: #6ee7b7;
+}
+
+html.dark .text-blue-700:not([class*="dark:text-"]) {
+  color: #93c5fd;
+}
+
+html.dark .text-red-700:not([class*="dark:text-"]) {
+  color: #fca5a5;
+}
+
+/* Native form inputs inside dark mode */
+html.dark input:not([type="checkbox"]):not([type="radio"]),
+html.dark select,
+html.dark textarea {
+  background-color: #0f172a;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #64748b;
+}
+
+/* Recharts dark-mode readability */
+html.dark .recharts-cartesian-grid line {
+  stroke: #334155;
+}
+
+html.dark .recharts-text {
+  fill: #94a3b8;
+}
+
+html.dark .recharts-default-tooltip {
+  background-color: #0f172a !important;
+  border-color: #334155 !important;
+  color: #f1f5f9 !important;
+  border-radius: 0.5rem;
+}
+
+html.dark .recharts-tooltip-label {
+  color: #f8fafc !important;
+}

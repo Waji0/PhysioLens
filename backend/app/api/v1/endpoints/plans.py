@@ -55,10 +55,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.core.database import get_db
-from app.api.deps import get_current_patient, get_current_physio, get_current_user
-from app.models.user import User
+from app.api.deps import get_current_patient, get_current_physio, get_current_user, require_role
+from app.models.user import User, UserRole
 from app.models.domain import ExerciseLibrary
 from app.services import exercise as exercise_service
+from app.services import coach as coach_service
+from app.schemas.auth import Message
 from app.schemas.exercise import ExercisePlanCreate, ExercisePlanRead
 
 router = APIRouter()
@@ -153,5 +155,16 @@ async def get_patient_plans(
     physio: User = Depends(get_current_physio),
     db: AsyncSession = Depends(get_db),
 ):
+    await coach_service.verify_active_coach(db, physio.id, patient_id)
     plans = await exercise_service.get_patient_plans(db, patient_id)
     return plans
+
+
+@router.delete("/{plan_id}", response_model=Message)
+async def archive_plan(
+    plan_id: UUID,
+    actor: User = Depends(require_role(UserRole.PHYSIOTHERAPIST, UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    await exercise_service.deactivate_exercise_plan(db, plan_id, actor)
+    return {"message": "Exercise plan archived successfully"}

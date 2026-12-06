@@ -10,7 +10,7 @@ export default function AdminDoctorDetail() {
   if (!d) return <div className="p-10 text-gray-500">Loading…</div>;
 
   return (
-    <div className="min-h-screen bg-gray-50 p-6 md:p-10 space-y-8">
+    <div className="mx-auto max-w-7xl p-6 md:p-10 space-y-8">
       <div>
         <Link to="/admin/doctors" className="text-sm text-blue-600 hover:underline inline-flex items-center gap-1">
           <ArrowLeft className="w-4 h-4" /> Back to doctors

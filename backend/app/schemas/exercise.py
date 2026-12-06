@@ -113,6 +113,8 @@ class ExercisePlanCreate(BaseModel):
 class ExercisePlanRead(BaseModel):
     id: UUID4
     patient_id: UUID4
+    created_by_id: UUID4
+    created_by_name: Optional[str] = None
     title: str
     scheduled_time: Optional[time] = None
     duration_weeks: Optional[int] = None  # NEW

@@ -1,6 +1,6 @@
 # app/services/exercise.py
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
 from fastapi import HTTPException
 from uuid import UUID
@@ -9,7 +9,7 @@ from app.models.domain import (
     ExercisePlan, PlanItem, ExerciseLibrary, 
     CoachAssignment, AssignmentStatus
 )
-from app.models.user import UserRole
+from app.models.user import User, UserRole
 
 from app.services.coach import verify_active_coach
 
@@ -67,6 +67,18 @@ from app.services.coach import verify_active_coach
 #     return await get_plan_details(db, plan.id)
 
 
+async def _attach_creator_names(db: AsyncSession, plans: list[ExercisePlan]) -> list[ExercisePlan]:
+    creator_ids = {p.created_by_id for p in plans if p.created_by_id}
+    if not creator_ids:
+        return plans
+    stmt = select(User.id, User.full_name).where(User.id.in_(creator_ids))
+    rows = (await db.execute(stmt)).all()
+    name_by_id = {uid: name for uid, name in rows}
+    for plan in plans:
+        plan.created_by_name = name_by_id.get(plan.created_by_id)
+    return plans
+
+
 async def create_exercise_plan(
     db: AsyncSession,
     physio_id: UUID,
@@ -78,10 +90,25 @@ async def create_exercise_plan(
 ):
     await verify_active_coach(db, physio_id, patient_id)
 
+    cleaned_title = title.strip()
+    if not cleaned_title:
+        raise HTTPException(400, "Plan title cannot be empty")
+
+    # Prevent accidental duplicate active plans with the exact same title by the same therapist
+    # (other therapists' plans and differently titled plans remain untouched).
+    dup_stmt = select(ExercisePlan).where(
+        ExercisePlan.patient_id == patient_id,
+        ExercisePlan.created_by_id == physio_id,
+        ExercisePlan.is_active == True,
+        func.lower(ExercisePlan.title) == cleaned_title.lower(),
+    )
+    for existing in (await db.execute(dup_stmt)).scalars().all():
+        existing.is_active = False
+
     plan = ExercisePlan(
         patient_id=patient_id,
         created_by_id=physio_id,
-        title=title,
+        title=cleaned_title,
         scheduled_time=scheduled_time,
         duration_weeks=duration_weeks,
     )
@@ -115,11 +142,11 @@ async def create_exercise_plan(
     )
     result = await db.execute(stmt)
     plan = result.scalar_one_or_none()
-    
+    if plan:
+        await _attach_creator_names(db, [plan])
+
     return plan
 
-    # await db.refresh(plan)
-    # return plan
 
 async def get_plan_details(db: AsyncSession, plan_id: UUID):
     stmt = (
@@ -133,7 +160,9 @@ async def get_plan_details(db: AsyncSession, plan_id: UUID):
     plan = result.scalar_one_or_none()
     if not plan:
         raise HTTPException(404, "Plan not found")
+    await _attach_creator_names(db, [plan])
     return plan
+
 
 async def get_patient_plans(db: AsyncSession, patient_id: UUID):
     stmt = (
@@ -142,6 +171,25 @@ async def get_patient_plans(db: AsyncSession, patient_id: UUID):
         .options(
             selectinload(ExercisePlan.items).selectinload(PlanItem.exercise)
         )
+        .order_by(ExercisePlan.created_at.desc())
     )
     result = await db.execute(stmt)
-    return result.scalars().all()
+    plans = list(result.scalars().all())
+    return await _attach_creator_names(db, plans)
+
+
+async def deactivate_exercise_plan(db: AsyncSession, plan_id: UUID, actor: User):
+    stmt = select(ExercisePlan).where(ExercisePlan.id == plan_id)
+    plan = (await db.execute(stmt)).scalar_one_or_none()
+    if not plan:
+        raise HTTPException(404, "Exercise plan not found")
+
+    if actor.role != UserRole.ADMIN and plan.created_by_id != actor.id:
+        raise HTTPException(403, "You can only archive exercise plans that you created")
+
+    if not plan.is_active:
+        return plan
+
+    plan.is_active = False
+    await db.commit()
+    return plan

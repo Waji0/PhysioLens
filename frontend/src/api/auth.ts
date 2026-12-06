@@ -1,6 +1,13 @@
 import { api } from "./client";
 import { saveRefreshToken, clearRefreshToken, getRefreshToken } from "@/lib/tokenStorage";
-import type { LoginRequest, TokenResponse, UserRead } from "@/types/auth";
+import type {
+  ChangePasswordRequest,
+  LoginRequest,
+  TokenResponse,
+  UserProfileRead,
+  UserProfileUpdate,
+  UserRead,
+} from "@/types/auth";
 
 export const authApi = {
   login: async (body: LoginRequest) => {
@@ -10,6 +17,14 @@ export const authApi = {
   },
 
   me: () => api.get<UserRead>("/auth/me").then((r) => r.data),
+
+  getProfile: () => api.get<UserProfileRead>("/auth/profile").then((r) => r.data),
+
+  updateProfile: (body: UserProfileUpdate) =>
+    api.put<UserProfileRead>("/auth/profile", body).then((r) => r.data),
+
+  changePassword: (body: ChangePasswordRequest) =>
+    api.post<{ message: string }>("/auth/change-password", body).then((r) => r.data),
 
   logout: async () => {
     const rt = getRefreshToken();
@@ -29,3 +44,17 @@ export const roleHome = (role: UserRead["role"]) =>
     ORTHOPEDIC_DOCTOR: "/doctor",
     ADMIN: "/admin",
   })[role];
+
+const SHARED_AUTH_PATHS = ["/profile"];
+
+export const canRoleAccessPath = (
+  role: UserRead["role"],
+  pathname?: string
+): boolean => {
+  if (!pathname) return false;
+  if (SHARED_AUTH_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
+    return true;
+  }
+  const home = roleHome(role);
+  return pathname === home || pathname.startsWith(`${home}/`);
+};

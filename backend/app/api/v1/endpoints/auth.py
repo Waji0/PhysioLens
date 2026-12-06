@@ -4,7 +4,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.services import auth as auth_service
 from app.schemas.auth import LoginRequest, Token, Message
-from app.schemas.user import PatientCreate, PhysioCreate, DoctorCreate, UserRead
+from app.schemas.user import (
+    PatientCreate,
+    PhysioCreate,
+    DoctorCreate,
+    UserRead,
+    UserProfileRead,
+    UserProfileUpdate,
+    ChangePasswordRequest,
+)
 
 from app.api.deps import get_current_user
 from app.models.user import User
@@ -66,6 +74,35 @@ async def get_me(
     current_user: User = Depends(get_current_user),
 ):
     return current_user
+
+@router.get("/profile", response_model=UserProfileRead)
+async def get_my_profile(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await auth_service.get_user_profile(db, current_user.id)
+
+@router.put("/profile", response_model=UserProfileRead)
+async def update_my_profile(
+    profile_in: UserProfileUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await auth_service.update_user_profile(db, current_user.id, profile_in)
+
+@router.post("/change-password", response_model=Message)
+async def change_password(
+    body: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await auth_service.change_user_password(
+        db=db,
+        user=current_user,
+        current_password=body.current_password,
+        new_password=body.new_password,
+    )
+    return {"message": "Password updated successfully"}
 
 @router.post("/refresh", response_model=Token)
 async def refresh_token(
