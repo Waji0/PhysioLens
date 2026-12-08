@@ -6,7 +6,7 @@
 # from sqlalchemy.ext.asyncio import AsyncSession
 
 # from app.core.database import get_db
-# from app.api.deps import get_current_admin
+# from app.api.deps import get_current_admin, invalidate_user_snapshot
 # from app.models.user import User
 # from app.services import admin as admin_service
 # from app.schemas.admin import PendingProfessionalRead, RejectRequest, Message
@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel as PydanticBase
 
 from app.core.database import get_db
-from app.api.deps import get_current_admin
+from app.api.deps import get_current_admin, invalidate_user_snapshot
 from app.models.user import User
 from app.services import admin as admin_service
 from app.services import session as session_service
@@ -64,6 +64,7 @@ async def approve_professional(
     db: AsyncSession = Depends(get_db),
 ):
     user = await admin_service.approve_professional(db, user_id, admin)
+    invalidate_user_snapshot(user_id)
     return {"message": f"{user.full_name} approved successfully"}
 
 
@@ -75,6 +76,7 @@ async def reject_professional(
     db: AsyncSession = Depends(get_db),
 ):
     user = await admin_service.reject_professional(db, user_id, body.rejection_reason, admin)
+    invalidate_user_snapshot(user_id)
     return {"message": f"{user.full_name} rejected"}
 
 @router.post("/patients/{patient_id}/assign-doctor")

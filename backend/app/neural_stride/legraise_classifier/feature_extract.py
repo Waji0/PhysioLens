@@ -111,15 +111,22 @@ _DEGENERATE_EPS = 1e-6
 
 
 def _xyzv(lm):
-    """(x, y, z, visibility) from either a MediaPipe landmark object
-    (attribute access) or a plain dict (key access)."""
+    """(x, y, z, visibility) from a MediaPipe landmark object (attribute
+    access), a plain dict (key access), or a compact 4-element sequence
+    [x, y, z, visibility]."""
     if isinstance(lm, dict):
         return lm["x"], lm["y"], lm["z"], lm["visibility"]
+    if isinstance(lm, (list, tuple)) or hasattr(lm, "__getitem__"):
+        return lm[0], lm[1], lm[2], lm[3]
     return lm.x, lm.y, lm.z, lm.visibility
 
 
 def _visibility(lm):
-    return lm["visibility"] if isinstance(lm, dict) else lm.visibility
+    if isinstance(lm, dict):
+        return lm["visibility"]
+    if isinstance(lm, (list, tuple)) or hasattr(lm, "__getitem__"):
+        return lm[3]
+    return lm.visibility
 
 
 def _pt(lm):

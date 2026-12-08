@@ -1,14 +1,31 @@
 # app/main.py
+import asyncio
+from contextlib import asynccontextmanager
 import logging
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from app.api.v1.api import api_router
 from app.core.config import settings
+from app.services.neural_stride_analyzer import get_legraise_classifier
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title=settings.PROJECT_NAME)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    clf_pack = await asyncio.to_thread(get_legraise_classifier)
+    if clf_pack is not None:
+        logger.info("[NeuralStride] CNN-LSTM classifier preloaded & warmed up")
+        print("[NeuralStride] CNN-LSTM classifier preloaded & warmed up", flush=True)
+    yield
+
+
+app = FastAPI(title=settings.PROJECT_NAME, lifespan=lifespan)
+
+# --- GZIP MIDDLEWARE ---
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 # --- CORS MIDDLEWARE ---
 origins = [

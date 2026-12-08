@@ -139,34 +139,52 @@ class LegRaiseClassifier:
         # to be importable here too).
         self.model = keras.models.load_model(model_dir / "legraise_cnn_lstm.keras", compile=False)
 
+        # Validate model input signature at load time before compiling @tf.function
+        expected_inputs = {
+            "features": (None, self.window_len, 44),
+            "mask": (None, self.window_len),
+        }
+        actual_inputs = {}
+        for inp in self.model.inputs:
+            name = inp.name.split(":")[0]
+            actual_inputs[name] = (tuple(inp.shape), inp.dtype)
+        for name, exp_shape in expected_inputs.items():
+            if name not in actual_inputs:
+                raise ValueError(
+                    f"Expected model input '{name}', found {list(actual_inputs.keys())}"
+                )
+            shape, dtype = actual_inputs[name]
+            if shape != exp_shape:
+                raise ValueError(
+                    f"Model input '{name}' shape mismatch: expected {exp_shape}, got {shape}"
+                )
+            if str(dtype) != "float32" and dtype != tf.float32:
+                raise ValueError(
+                    f"Model input '{name}' dtype mismatch: expected float32, got {dtype}"
+                )
+
+        input_sig = [
+            tf.TensorSpec(shape=(None, self.window_len, 44), dtype=tf.float32, name="features"),
+            tf.TensorSpec(shape=(None, self.window_len), dtype=tf.float32, name="mask"),
+        ]
+        model = self.model
+
+        @tf.function(input_signature=input_sig, reduce_retracing=True)
+        def _infer(features, mask):
+            return model({"features": features, "mask": mask}, training=False)
+
+        self._infer = _infer
+
+        # Warm-up 1-sample trace so the first live request pays zero tracing cost
+        _ = self._infer(
+            tf.zeros((1, self.window_len, 44), dtype=tf.float32),
+            tf.ones((1, self.window_len), dtype=tf.float32),
+        )
+
         self.threshold_knee = threshold_knee
         self.threshold_shallow = threshold_shallow
 
-    def predict_rep(self, rep_frames, camera_view="front"):
-        """
-        Score one completed rep.
-
-        Args:
-            rep_frames: list of per-frame landmark sequences, in temporal
-                        order, one entry per frame of the rep. Each frame is
-                        a sequence of 33 landmarks (index 0-32, MediaPipe Pose
-                        order) where each landmark is either a MediaPipe
-                        NormalizedLandmark object or a dict with x/y/z/visibility
-                        keys.
-            camera_view: "front" (default, matches how this model was trained
-                        — leg raise is a front-view exercise), "side", or
-                        "diagonal".
-
-        Returns:
-            dict — see module/package README for the exact shape.
-
-        Raises:
-            ValueError: if rep_frames is empty, or if fewer than
-                        MIN_VALID_FRAMES frames pass the quality floor (rep
-                        too degraded — same rule build_dataset.py uses to
-                        drop reps at training time, applied here instead of
-                        silently scoring garbage).
-        """
+    def _preprocess(self, rep_frames, camera_view="front"):
         if not rep_frames:
             raise ValueError("predict_rep() called with an empty rep_frames list")
 
@@ -193,16 +211,9 @@ class LegRaiseClassifier:
 
         feat_norm = (feat_padded - self.mean) / self.std
         model_input = np.concatenate([feat_norm, conf_padded], axis=-1).astype(np.float32)
+        return model_input, mask.astype(np.float32), len(feats), len(rep_frames)
 
-        logits = self.model(
-            {
-                "features": tf.constant(model_input[None, ...]),
-                "mask": tf.constant(mask[None, ...].astype(np.float32)),
-            },
-            training=False,
-        ).numpy()[0]
-        probs = _sigmoid(logits)
-
+    def _postprocess(self, probs, valid_frames=None, total_frames=None):
         p_knee = float(probs[self._idx["KNEE_BENT"]])
         p_shallow = float(probs[self._idx["SHALLOW"]])
 
@@ -226,6 +237,83 @@ class LegRaiseClassifier:
             "rep_quality_percent": round((1 - p_knee) * (1 - p_shallow) * 100, 1),
             "predicted_clean": (not knee_flag) and (not shallow_flag),
         }
+
+    def predict_rep(self, rep_frames, camera_view="front"):
+        """
+        Score one completed rep.
+
+        Args:
+            rep_frames: list of per-frame landmark sequences, in temporal
+                        order, one entry per frame of the rep. Each frame is
+                        a sequence of 33 landmarks (index 0-32, MediaPipe Pose
+                        order) where each landmark is either a MediaPipe
+                        NormalizedLandmark object, a dict with x/y/z/visibility
+                        keys, or a compact [x, y, z, visibility] sequence.
+            camera_view: "front" (default, matches how this model was trained
+                        — leg raise is a front-view exercise), "side", or
+                        "diagonal".
+
+        Returns:
+            dict — see module/package README for the exact shape.
+
+        Raises:
+            ValueError: if rep_frames is empty, or if fewer than
+                        MIN_VALID_FRAMES frames pass the quality floor (rep
+                        too degraded — same rule build_dataset.py uses to
+                        drop reps at training time, applied here instead of
+                        silently scoring garbage).
+        """
+        model_input, mask, valid_frames, total_frames = self._preprocess(
+            rep_frames, camera_view=camera_view
+        )
+        logits = self._infer(
+            tf.constant(model_input[None, ...], dtype=tf.float32),
+            tf.constant(mask[None, ...], dtype=tf.float32),
+        ).numpy()[0]
+        probs = _sigmoid(logits)
+        return self._postprocess(probs, valid_frames, total_frames)
+
+    def predict_reps_batch(self, reps, camera_view="front"):
+        """
+        Score multiple completed reps in a single batched graph invocation.
+
+        Returns a list aligned with `reps`: each entry is either the result dict
+        (identical to predict_rep) or the ValueError raised for a degraded/empty rep.
+        """
+        if not reps:
+            return []
+
+        results = [None] * len(reps)
+        valid_indices = []
+        valid_inputs = []
+        valid_masks = []
+        valid_counts = []
+
+        for idx, rep_frames in enumerate(reps):
+            try:
+                model_input, mask, valid_frames, total_frames = self._preprocess(
+                    rep_frames, camera_view=camera_view
+                )
+                valid_indices.append(idx)
+                valid_inputs.append(model_input)
+                valid_masks.append(mask)
+                valid_counts.append((valid_frames, total_frames))
+            except ValueError as err:
+                results[idx] = err
+
+        if valid_inputs:
+            batch_features = np.stack(valid_inputs, axis=0).astype(np.float32)
+            batch_masks = np.stack(valid_masks, axis=0).astype(np.float32)
+            batch_logits = self._infer(
+                tf.constant(batch_features, dtype=tf.float32),
+                tf.constant(batch_masks, dtype=tf.float32),
+            ).numpy()
+            for slot_pos, rep_idx in enumerate(valid_indices):
+                probs = _sigmoid(batch_logits[slot_pos])
+                valid_frames, total_frames = valid_counts[slot_pos]
+                results[rep_idx] = self._postprocess(probs, valid_frames, total_frames)
+
+        return results
 
 
 def aggregate_session(rep_results):

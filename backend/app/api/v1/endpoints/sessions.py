@@ -5,19 +5,26 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.api.deps import get_current_patient
+from app.api.deps import (
+    UserSnapshot,
+    get_current_patient,
+    get_current_patient_snapshot,
+    get_current_physio,
+)
 from app.models.user import User
 from app.services import session as session_service
 from app.schemas.exercise import MLSessionPayload, ExerciseSessionRead
 
 from uuid import UUID
-from app.api.deps import get_current_physio
 from app.services import coach as coach_service
 
 from app.services.session import submit_session_with_analysis
 from app.services.neural_stride_analyzer import get_legraise_classifier
-from typing import Dict, Optional
+from typing import Annotated, Dict, Optional, Union
 from pydantic import BaseModel, Field, UUID4
+
+CompactFrame = List[Annotated[List[float], Field(min_length=4, max_length=4)]]
+LandmarkFrames = Union[List[CompactFrame], List[List[Dict[str, float]]]]
 
 
 router = APIRouter()
@@ -66,8 +73,8 @@ class MLSessionPayloadWithLandmarks(BaseModel):
     avg_joint_angle: float = Field(ge=0.0, le=180.0)
     min_landmark_visibility: float = Field(ge=0.0, le=1.0, default=1.0)
     
-    # NEW: Full landmark data for Neural-Stride
-    landmarks_list: List[List[Dict[str, float]]] = Field(default_factory=list)
+    # NEW: Full landmark data for Neural-Stride (accepts compact [x,y,z,v] or dict landmarks)
+    landmarks_list: LandmarkFrames = Field(default_factory=list)
     timestamps: List[float] = Field(default_factory=list)
 
 # @router.post("/analyze", response_model=ExerciseSessionRead)
@@ -125,16 +132,16 @@ async def submit_exercise_session_with_analysis(
 class LiveRepScorePayload(BaseModel):
     """Single completed rep's landmarks for live CNN-LSTM scoring."""
     rep_number: int = Field(ge=1, le=500)
-    frames: List[List[Dict[str, float]]] = Field(min_length=1, max_length=600)
+    frames: LandmarkFrames = Field(min_length=1, max_length=600)
     side: Optional[str] = None
 
 
 @router.post("/score-rep")
 async def score_live_rep(
     payload: LiveRepScorePayload,
-    patient: User = Depends(get_current_patient),
+    patient: UserSnapshot = Depends(get_current_patient_snapshot),
 ):
-    clf_pack = get_legraise_classifier()
+    clf_pack = await asyncio.to_thread(get_legraise_classifier)
     if clf_pack is None:
         return {"available": False, "rep_number": payload.rep_number, "reason": "Classifier unavailable"}
     clf, _ = clf_pack

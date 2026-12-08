@@ -14,7 +14,7 @@ from app.schemas.user import (
     ChangePasswordRequest,
 )
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, invalidate_user_snapshot
 from app.models.user import User
 
 from app.schemas.auth import RefreshRequest
@@ -102,6 +102,7 @@ async def change_password(
         current_password=body.current_password,
         new_password=body.new_password,
     )
+    invalidate_user_snapshot(current_user.id)
     return {"message": "Password updated successfully"}
 
 @router.post("/refresh", response_model=Token)
@@ -125,7 +126,9 @@ async def logout(
     body: RefreshRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    await auth_service.revoke_refresh_token(db, body.refresh_token)
+    revoked_user_id = await auth_service.revoke_refresh_token(db, body.refresh_token)
+    if revoked_user_id is not None:
+        invalidate_user_snapshot(revoked_user_id)
     return {"message": "Logged out successfully"}
 
 @router.post("/logout-all", response_model=Message)
@@ -134,5 +137,6 @@ async def logout_all(
     db: AsyncSession = Depends(get_db),
 ):
     await auth_service.revoke_all_sessions(db, current_user.id)
+    invalidate_user_snapshot(current_user.id)
     return {"message": "Logged out from all devices"}
 

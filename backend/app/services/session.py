@@ -1,4 +1,5 @@
 # app/services/session.py
+import asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from fastapi import HTTPException
@@ -10,7 +11,7 @@ from app.models.user import PatientProfile
 from app.schemas.exercise import MLSessionPayload
 
 from app.services.neural_stride_analyzer import NeuralStrideAnalyzer
-from typing import Dict, List
+from typing import Dict, List, Sequence, Union
 
 
 
@@ -130,15 +131,15 @@ async def submit_session_with_analysis(
     db: AsyncSession,
     patient_id: UUID,
     payload: MLSessionPayload,
-    landmarks_list: List[List[Dict[str, float]]],  # NEW: Full landmark data
+    landmarks_list: List[List[Union[Dict[str, float], Sequence[float]]]],  # NEW: Full landmark data
     timestamps: List[float]  # NEW: Timestamps for each frame
 ):
     """
     Submit session with Neural-Stride analysis.
     """
-    # Run Neural-Stride analysis
+    # Run Neural-Stride analysis off the event loop
     analyzer = NeuralStrideAnalyzer(exercise_name="Side Leg Raise")
-    analysis = analyzer.analyze_session(landmarks_list, timestamps)
+    analysis = await asyncio.to_thread(analyzer.analyze_session, landmarks_list, timestamps)
     
     # Use Neural-Stride's rep count (more accurate)
     reps_completed = analysis["total_reps"]

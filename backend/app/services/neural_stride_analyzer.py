@@ -369,10 +369,10 @@ The classifier folder is copied as-is from:
 https://github.com/MMujtabaX/Neural-Stride/tree/main/legraise_classifier
 """
 
+import threading
 import time
 from dataclasses import dataclass
-from functools import lru_cache
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Union
 
 from app.neural_stride import (
     LegRaiseExercise,
@@ -446,29 +446,46 @@ class PoseLandmarkAccessor:
         LEFT_ANKLE = _Landmark(PoseLandmarkIndex.LEFT_ANKLE)
         RIGHT_ANKLE = _Landmark(PoseLandmarkIndex.RIGHT_ANKLE)
 
-@lru_cache(maxsize=1)
+_classifier_lock = threading.Lock()
+_classifier_initialized = False
+_classifier_cache = None
+
+
 def get_legraise_classifier():
     """
-    Lazy-load the CNN-LSTM once.
+    Thread-safe lazy loader for the CNN-LSTM classifier.
 
     If TensorFlow or model loading fails, we return None so the app still works
     with the deterministic rule engine.
     """
-    try:
-        from app.neural_stride.legraise_classifier import (
-            LegRaiseClassifier,
-            aggregate_session,
-        )
+    global _classifier_initialized, _classifier_cache
+    if _classifier_initialized:
+        return _classifier_cache
+    with _classifier_lock:
+        if _classifier_initialized:
+            return _classifier_cache
+        try:
+            from app.neural_stride.legraise_classifier import (
+                LegRaiseClassifier,
+                aggregate_session,
+            )
 
-        clf = LegRaiseClassifier(
-            threshold_knee=0.3,      # from HANDOFF: better recall for KNEE_BENT
-            threshold_shallow=0.5,
-        )
-        return clf, aggregate_session
+            clf = LegRaiseClassifier(
+                threshold_knee=0.3,      # from HANDOFF: better recall for KNEE_BENT
+                threshold_shallow=0.5,
+            )
+            _classifier_cache = (clf, aggregate_session)
+        except Exception as e:
+            print(f"[NeuralStride] legraise_classifier unavailable: {e}", flush=True)
+            _classifier_cache = None
+        _classifier_initialized = True
+        return _classifier_cache
 
-    except Exception as e:
-        print(f"[NeuralStride] legraise_classifier unavailable: {e}", flush=True)
-        return None
+
+def _to_landmark(lm: Union[Dict[str, float], Sequence[float]]) -> MediaPipeLandmark:
+    if isinstance(lm, dict):
+        return MediaPipeLandmark(**lm)
+    return MediaPipeLandmark(x=lm[0], y=lm[1], z=lm[2], visibility=lm[3])
 
 
 class NeuralStrideAnalyzer:
@@ -483,7 +500,7 @@ class NeuralStrideAnalyzer:
 
     def analyze_session(
         self,
-        landmarks_list: List[List[Dict[str, float]]],
+        landmarks_list: List[List[Union[Dict[str, float], Sequence[float]]]],
         timestamps: List[float],
     ) -> Dict[str, Any]:
 
@@ -498,9 +515,9 @@ class NeuralStrideAnalyzer:
         frame_events: List[Dict[str, Any]] = []
         completed_rep_windows: List[Dict[str, Any]] = []
 
-        # Convert all frames to landmark objects once
+        # Convert all frames to landmark objects once (supports dict or compact [x, y, z, v])
         object_frames: List[List[MediaPipeLandmark]] = [
-            [MediaPipeLandmark(**lm) for lm in frame]
+            [_to_landmark(lm) for lm in frame]
             for frame in landmarks_list
         ]
 
@@ -567,15 +584,29 @@ class NeuralStrideAnalyzer:
             classifier_available = True
             clf, aggregate_session = clf_pack
 
-            for rep_event in completed_rep_windows:
-                start = int(rep_event["start_frame"])
-                end = int(rep_event["end_frame"])
-
-                # Inclusive window
-                rep_frames = landmarks_list[start : end + 1]
+            if completed_rep_windows:
+                rep_windows_frames = []
+                rep_bounds = []
+                for rep_event in completed_rep_windows:
+                    start = int(rep_event["start_frame"])
+                    end = int(rep_event["end_frame"])
+                    rep_bounds.append((rep_event, start, end))
+                    # Inclusive window
+                    rep_windows_frames.append(landmarks_list[start : end + 1])
 
                 try:
-                    pred = clf.predict_rep(rep_frames)
+                    batch_preds = clf.predict_reps_batch(rep_windows_frames)
+                except Exception as e:
+                    print(f"[NeuralStride] classifier batch failed: {e}", flush=True)
+                    batch_preds = []
+
+                for (rep_event, start, end), pred in zip(rep_bounds, batch_preds):
+                    if isinstance(pred, Exception):
+                        print(
+                            f"[NeuralStride] classifier failed on rep {rep_event.get('rep_id')}: {pred}",
+                            flush=True,
+                        )
+                        continue
                     pred["rep_id"] = rep_event["rep_id"]
                     pred["start_frame"] = start
                     pred["end_frame"] = end
@@ -584,12 +615,6 @@ class NeuralStrideAnalyzer:
                     pred["rule_clean"] = rep_event.get("clean")
                     pred["rule_avg_angle"] = rep_event.get("avg_angle")
                     classifier_rep_results.append(pred)
-
-                except Exception as e:
-                    print(
-                        f"[NeuralStride] classifier failed on rep {rep_event.get('rep_id')}: {e}",
-                        flush=True,
-                    )
 
             if classifier_rep_results:
                 try:

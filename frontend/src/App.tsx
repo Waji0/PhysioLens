@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { ProtectedRoute } from "@/auth/ProtectedRoute";
 import { RoleRoute } from "@/auth/RoleRoute";
@@ -9,21 +10,40 @@ import { roleHome } from "@/api/auth";
 import LoginPage from "@/pages/auth/LoginPage";
 import RegisterPatientPage from "@/pages/auth/RegisterPatientPage";
 import RegisterProfessionalPage from "@/pages/auth/RegisterProfessionalPage";
-import PatientDashboard from "@/pages/patient/PatientDashboard";
-import PatientPhysiotherapistsPage from "@/pages/patient/PatientPhysiotherapistsPage";
-import PatientProgressPage from "@/pages/patient/PatientProgressPage";
-import PatientAboutUsPage from "@/pages/patient/PatientAboutUsPage";
-import PhysioDashboard from "@/pages/physio/PhysioDashboard";
-import DoctorDashboard from "@/pages/doctor/DoctorDashboard";
-import AdminDashboard from "@/pages/admin/AdminDashboard";
-import ProfilePage from "@/pages/common/ProfilePage";
 import ForbiddenPage from "@/pages/errors/ForbiddenPage";
 import NotFoundPage from "@/pages/errors/NotFoundPage";
 
-import { AdminPatientsList, AdminPhysiosList, AdminDoctorsList } from "@/pages/admin/UserLists";
-import AdminPatientDetail from "@/pages/admin/PatientDetail";
-import AdminPhysioDetail from "@/pages/admin/PhysioDetail";
-import AdminDoctorDetail from "@/pages/admin/DoctorDetail";
+const PatientDashboard = lazy(() => import("@/pages/patient/PatientDashboard"));
+const PatientPhysiotherapistsPage = lazy(
+  () => import("@/pages/patient/PatientPhysiotherapistsPage")
+);
+const PatientProgressPage = lazy(() => import("@/pages/patient/PatientProgressPage"));
+const PatientAboutUsPage = lazy(() => import("@/pages/patient/PatientAboutUsPage"));
+const PhysioDashboard = lazy(() => import("@/pages/physio/PhysioDashboard"));
+const DoctorDashboard = lazy(() => import("@/pages/doctor/DoctorDashboard"));
+const AdminDashboard = lazy(() => import("@/pages/admin/AdminDashboard"));
+const ProfilePage = lazy(() => import("@/pages/common/ProfilePage"));
+
+const AdminPatientsList = lazy(() =>
+  import("@/pages/admin/UserLists").then((m) => ({ default: m.AdminPatientsList }))
+);
+const AdminPhysiosList = lazy(() =>
+  import("@/pages/admin/UserLists").then((m) => ({ default: m.AdminPhysiosList }))
+);
+const AdminDoctorsList = lazy(() =>
+  import("@/pages/admin/UserLists").then((m) => ({ default: m.AdminDoctorsList }))
+);
+const AdminPatientDetail = lazy(() => import("@/pages/admin/PatientDetail"));
+const AdminPhysioDetail = lazy(() => import("@/pages/admin/PhysioDetail"));
+const AdminDoctorDetail = lazy(() => import("@/pages/admin/DoctorDetail"));
+
+function PageLoader() {
+  return (
+    <div className="flex min-h-[40vh] items-center justify-center p-8 text-sm text-gray-500">
+      Loading...
+    </div>
+  );
+}
 
 function RootRedirect() {
   const { user, status } = useAppSelector((s) => s.auth);
@@ -36,45 +56,47 @@ export default function App() {
   useInitAuth();
 
   return (
-    <Routes>
-      <Route path="/" element={<RootRedirect />} />
-      <Route path="/login" element={<LoginPage />} />
-      <Route path="/register/patient" element={<RegisterPatientPage />} />
-      <Route path="/register/professional" element={<RegisterProfessionalPage />} />
-      <Route path="/403" element={<ForbiddenPage />} />
+    <Suspense fallback={<PageLoader />}>
+      <Routes>
+        <Route path="/" element={<RootRedirect />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/register/patient" element={<RegisterPatientPage />} />
+        <Route path="/register/professional" element={<RegisterProfessionalPage />} />
+        <Route path="/403" element={<ForbiddenPage />} />
 
-      <Route element={<ProtectedRoute />}>
-        <Route element={<ProtectedLayout />}>
-          <Route path="/profile" element={<ProfilePage />} />
+        <Route element={<ProtectedRoute />}>
+          <Route element={<ProtectedLayout />}>
+            <Route path="/profile" element={<ProfilePage />} />
 
-          <Route element={<RoleRoute roles={["PATIENT"]} />}>
-            <Route path="/patient" element={<PatientDashboard />} />
-            <Route path="/patient/physiotherapists" element={<PatientPhysiotherapistsPage />} />
-            <Route path="/patient/progress" element={<PatientProgressPage />} />
-            <Route path="/patient/about" element={<PatientAboutUsPage />} />
-          </Route>
+            <Route element={<RoleRoute roles={["PATIENT"]} />}>
+              <Route path="/patient" element={<PatientDashboard />} />
+              <Route path="/patient/physiotherapists" element={<PatientPhysiotherapistsPage />} />
+              <Route path="/patient/progress" element={<PatientProgressPage />} />
+              <Route path="/patient/about" element={<PatientAboutUsPage />} />
+            </Route>
 
-          <Route element={<RoleRoute roles={["PHYSIOTHERAPIST"]} />}>
-            <Route path="/physio" element={<PhysioDashboard />} />
-          </Route>
+            <Route element={<RoleRoute roles={["PHYSIOTHERAPIST"]} />}>
+              <Route path="/physio" element={<PhysioDashboard />} />
+            </Route>
 
-          <Route element={<RoleRoute roles={["ORTHOPEDIC_DOCTOR"]} />}>
-            <Route path="/doctor" element={<DoctorDashboard />} />
-          </Route>
+            <Route element={<RoleRoute roles={["ORTHOPEDIC_DOCTOR"]} />}>
+              <Route path="/doctor" element={<DoctorDashboard />} />
+            </Route>
 
-          <Route element={<RoleRoute roles={["ADMIN"]} />}>
-            <Route path="/admin" element={<AdminDashboard />} />
-            <Route path="/admin/patients" element={<AdminPatientsList />} />
-            <Route path="/admin/patients/:id" element={<AdminPatientDetail />} />
-            <Route path="/admin/physios" element={<AdminPhysiosList />} />
-            <Route path="/admin/physios/:id" element={<AdminPhysioDetail />} />
-            <Route path="/admin/doctors" element={<AdminDoctorsList />} />
-            <Route path="/admin/doctors/:id" element={<AdminDoctorDetail />} />
+            <Route element={<RoleRoute roles={["ADMIN"]} />}>
+              <Route path="/admin" element={<AdminDashboard />} />
+              <Route path="/admin/patients" element={<AdminPatientsList />} />
+              <Route path="/admin/patients/:id" element={<AdminPatientDetail />} />
+              <Route path="/admin/physios" element={<AdminPhysiosList />} />
+              <Route path="/admin/physios/:id" element={<AdminPhysioDetail />} />
+              <Route path="/admin/doctors" element={<AdminDoctorsList />} />
+              <Route path="/admin/doctors/:id" element={<AdminDoctorDetail />} />
+            </Route>
           </Route>
         </Route>
-      </Route>
 
-      <Route path="*" element={<NotFoundPage />} />
-    </Routes>
+        <Route path="*" element={<NotFoundPage />} />
+      </Routes>
+    </Suspense>
   );
 }

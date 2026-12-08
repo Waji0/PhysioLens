@@ -290,7 +290,7 @@ async def refresh_tokens(
         "token_type": "bearer",
     }
 
-async def revoke_refresh_token(db: AsyncSession, refresh_token: str):
+async def revoke_refresh_token(db: AsyncSession, refresh_token: str) -> Optional[UUID]:
     token_hash = get_token_hash(refresh_token)
 
     result = await db.execute(
@@ -302,7 +302,7 @@ async def revoke_refresh_token(db: AsyncSession, refresh_token: str):
         session.revoked_at = datetime.now(timezone.utc)
         await db.commit()
 
-    return True
+    return session.user_id if session else None
 
 async def revoke_all_sessions(db: AsyncSession, user_id):
     result = await db.execute(

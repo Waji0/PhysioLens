@@ -335,22 +335,20 @@ async def request_coach(db: AsyncSession, patient_id: UUID, physio_id: UUID):
 
 async def get_physio_requests(db: AsyncSession, physio_id: UUID, status: AssignmentStatus):
     stmt = (
-        select(CoachAssignment)
+        select(CoachAssignment, User.full_name)
+        .outerjoin(User, User.id == CoachAssignment.patient_id)
         .where(
             CoachAssignment.physio_id == physio_id,
-            CoachAssignment.status == status
+            CoachAssignment.status == status,
         )
     )
-    
+
     result = await db.execute(stmt)
-    assignments = result.scalars().all()
-    
-    for assign in assignments:
-        p_stmt = select(User).where(User.id == assign.patient_id)
-        p_res = await db.execute(p_stmt)
-        patient = p_res.scalar_one_or_none()
-        assign.patient_name = patient.full_name if patient else "Unknown"
-        
+    assignments = []
+    for assign, full_name in result.all():
+        assign.patient_name = full_name if full_name else "Unknown"
+        assignments.append(assign)
+
     return assignments
 
 

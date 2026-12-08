@@ -1,5 +1,5 @@
 // src/pages/patient/PatientDashboard.tsx
-import { useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { format, parseISO, differenceInCalendarDays, isSameDay } from "date-fns";
 import {
@@ -18,7 +18,9 @@ import { useAppSelector } from "@/store";
 import { usePatientPlans, usePatientHistory, useRequestCoach } from "@/api/patient";
 import { useCoachDirectory } from "@/api/roles";
 import { Button } from "@/components/ui";
-import WorkoutPlayer from "./WorkoutPlayer";
+import { preloadPoseLandmarker } from "@/lib/poseLandmarkerSingleton";
+
+const WorkoutPlayer = lazy(() => import("./WorkoutPlayer"));
 
 const QUOTES = [
   "The only bad workout is the one that didn't happen.",
@@ -70,6 +72,23 @@ export default function PatientDashboard() {
 
   const quote = QUOTES[new Date().getDate() % QUOTES.length];
   const [activeExercise, setActiveExercise] = useState<PlanItemData | null>(null);
+
+  useEffect(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const id = win.requestIdleCallback(() => preloadPoseLandmarker(), { timeout: 4000 });
+      return () => {
+        if (typeof win.cancelIdleCallback === "function") {
+          win.cancelIdleCallback(id);
+        }
+      };
+    }
+    const timer = window.setTimeout(() => preloadPoseLandmarker(), 1500);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const calculateStreak = () => {
     if (!history || history.length === 0) return 0;
@@ -498,14 +517,22 @@ export default function PatientDashboard() {
       )}
 
       {activeExercise && (
-        <WorkoutPlayer
-          planItem={activeExercise}
-          onComplete={() => {
-            setActiveExercise(null);
-            queryClient.invalidateQueries({ queryKey: ["patientHistory"] });
-            queryClient.invalidateQueries({ queryKey: ["patientPlans"] });
-          }}
-        />
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center text-white text-sm">
+              Loading AI Workout Player...
+            </div>
+          }
+        >
+          <WorkoutPlayer
+            planItem={activeExercise}
+            onComplete={() => {
+              setActiveExercise(null);
+              queryClient.invalidateQueries({ queryKey: ["patientHistory"] });
+              queryClient.invalidateQueries({ queryKey: ["patientPlans"] });
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );
