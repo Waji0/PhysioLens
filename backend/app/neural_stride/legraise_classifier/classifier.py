@@ -40,9 +40,7 @@ import json
 from pathlib import Path
 
 import numpy as np
-import tensorflow as tf
-import keras
-from keras import layers
+import onnxruntime as ort
 
 from .feature_extract import extract_features
 
@@ -51,25 +49,6 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 # Must stay in sync with build_dataset.py's CONFIGURATION section.
 QUALITY_FLOOR = 0.5
 MIN_VALID_FRAMES = 8
-
-
-# ============================================================
-# Custom layers — must be defined (with identical @register_keras_serializable
-# identity) for keras.models.load_model() to reconstruct the saved graph.
-# Copied verbatim from train_model.py; see that file's MASKING NOTE for why
-# hand-carried masking is needed at all instead of a plain Masking layer.
-# ============================================================
-@keras.saving.register_keras_serializable(package="legraise")
-class MaskMultiply(layers.Layer):
-    def call(self, inputs):
-        x, mask = inputs
-        return x * tf.expand_dims(mask, axis=-1)
-
-
-@keras.saving.register_keras_serializable(package="legraise")
-class PoolMask(layers.Layer):
-    def call(self, mask):
-        return mask[:, 0::2]
 
 
 def _pad_or_truncate(feat, conf, window_len):
@@ -134,51 +113,47 @@ class LegRaiseClassifier:
         self.mean = norm["mean"].astype(np.float64)
         self.std = norm["std"].astype(np.float64)
 
-        # compile=False: inference-only, no need to reconstruct the training
-        # loss/optimizer (which would otherwise require WeightedBinaryCrossentropy
-        # to be importable here too).
-        self.model = keras.models.load_model(model_dir / "legraise_cnn_lstm.keras", compile=False)
+        opts = ort.SessionOptions()
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        opts.intra_op_num_threads = 2
 
-        # Validate model input signature at load time before compiling @tf.function
+        self.session = ort.InferenceSession(
+            str(model_dir / "legraise_cnn_lstm.onnx"),
+            sess_options=opts,
+            providers=["CPUExecutionProvider"],
+        )
+
+        # Validate model input signature at load time
         expected_inputs = {
             "features": (None, self.window_len, 44),
             "mask": (None, self.window_len),
         }
-        actual_inputs = {}
-        for inp in self.model.inputs:
-            name = inp.name.split(":")[0]
-            actual_inputs[name] = (tuple(inp.shape), inp.dtype)
+        actual_inputs = {inp.name: (inp.shape, inp.type) for inp in self.session.get_inputs()}
         for name, exp_shape in expected_inputs.items():
             if name not in actual_inputs:
                 raise ValueError(
                     f"Expected model input '{name}', found {list(actual_inputs.keys())}"
                 )
             shape, dtype = actual_inputs[name]
-            if shape != exp_shape:
+            if len(shape) != len(exp_shape) or any(
+                exp_dim is not None and act_dim != exp_dim
+                for act_dim, exp_dim in zip(shape, exp_shape)
+            ):
                 raise ValueError(
                     f"Model input '{name}' shape mismatch: expected {exp_shape}, got {shape}"
                 )
-            if str(dtype) != "float32" and dtype != tf.float32:
+            if dtype != "tensor(float)":
                 raise ValueError(
-                    f"Model input '{name}' dtype mismatch: expected float32, got {dtype}"
+                    f"Model input '{name}' dtype mismatch: expected tensor(float), got {dtype}"
                 )
 
-        input_sig = [
-            tf.TensorSpec(shape=(None, self.window_len, 44), dtype=tf.float32, name="features"),
-            tf.TensorSpec(shape=(None, self.window_len), dtype=tf.float32, name="mask"),
-        ]
-        model = self.model
-
-        @tf.function(input_signature=input_sig, reduce_retracing=True)
-        def _infer(features, mask):
-            return model({"features": features, "mask": mask}, training=False)
-
-        self._infer = _infer
-
-        # Warm-up 1-sample trace so the first live request pays zero tracing cost
-        _ = self._infer(
-            tf.zeros((1, self.window_len, 44), dtype=tf.float32),
-            tf.ones((1, self.window_len), dtype=tf.float32),
+        # Warm-up 1-sample inference so the first live request pays zero setup cost
+        self.session.run(
+            None,
+            {
+                "features": np.zeros((1, self.window_len, 44), dtype=np.float32),
+                "mask": np.ones((1, self.window_len), dtype=np.float32),
+            },
         )
 
         self.threshold_knee = threshold_knee
@@ -266,10 +241,13 @@ class LegRaiseClassifier:
         model_input, mask, valid_frames, total_frames = self._preprocess(
             rep_frames, camera_view=camera_view
         )
-        logits = self._infer(
-            tf.constant(model_input[None, ...], dtype=tf.float32),
-            tf.constant(mask[None, ...], dtype=tf.float32),
-        ).numpy()[0]
+        logits = self.session.run(
+            None,
+            {
+                "features": model_input[None, ...],
+                "mask": mask[None, ...],
+            },
+        )[0][0]
         probs = _sigmoid(logits)
         return self._postprocess(probs, valid_frames, total_frames)
 
@@ -304,10 +282,13 @@ class LegRaiseClassifier:
         if valid_inputs:
             batch_features = np.stack(valid_inputs, axis=0).astype(np.float32)
             batch_masks = np.stack(valid_masks, axis=0).astype(np.float32)
-            batch_logits = self._infer(
-                tf.constant(batch_features, dtype=tf.float32),
-                tf.constant(batch_masks, dtype=tf.float32),
-            ).numpy()
+            batch_logits = self.session.run(
+                None,
+                {
+                    "features": batch_features,
+                    "mask": batch_masks,
+                },
+            )[0]
             for slot_pos, rep_idx in enumerate(valid_indices):
                 probs = _sigmoid(batch_logits[slot_pos])
                 valid_frames, total_frames = valid_counts[slot_pos]

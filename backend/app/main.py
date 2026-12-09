@@ -17,8 +17,8 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     clf_pack = await asyncio.to_thread(get_legraise_classifier)
     if clf_pack is not None:
-        logger.info("[NeuralStride] CNN-LSTM classifier preloaded & warmed up")
-        print("[NeuralStride] CNN-LSTM classifier preloaded & warmed up", flush=True)
+        logger.info("[NeuralStride] CNN-LSTM ONNX classifier preloaded & warmed up")
+        print("[NeuralStride] CNN-LSTM ONNX classifier preloaded & warmed up", flush=True)
     yield
 
 

@@ -33,7 +33,7 @@ const RAISE_ANGLE_THRESHOLD = 45;
 const SHALLOW_RAISE_THRESHOLD = 25;
 const KNEE_STRAIGHT_THRESHOLD = 168;
 const MIN_UP_FRAMES = 5;
-const DEDUP_VIDEO_FRAMES = import.meta.env.VITE_DEDUP_VIDEO_FRAMES === "true";
+const DEDUP_VIDEO_FRAMES = import.meta.env.VITE_DEDUP_VIDEO_FRAMES !== "false";
 
 interface WorkoutPlayerProps {
   planItem: any;
@@ -101,6 +101,7 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
     upFrames: 0,
     kneeBentDuringRep: false,
     smooth: 0,
+    kneeSmooth: 180,
     side: "RIGHT" as "LEFT" | "RIGHT",
     reps: 0,
     goodReps: 0,
@@ -316,10 +317,10 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
     return Math.abs((Math.atan2(Math.abs(dx), dy) * 180) / Math.PI);
   };
 
-  const kneeAngle = (hip: any, knee: any, ankle: any) => {
-    const a = [hip.x * 640, hip.y * 480],
-      b = [knee.x * 640, knee.y * 480],
-      c = [ankle.x * 640, ankle.y * 480];
+  const kneeAngle = (hip: any, knee: any, ankle: any, width: number, height: number) => {
+    const a = [hip.x * width, hip.y * height],
+      b = [knee.x * width, knee.y * height],
+      c = [ankle.x * width, ankle.y * height];
     const rad = Math.atan2(c[1] - b[1], c[0] - b[0]) - Math.atan2(a[1] - b[1], a[0] - b[0]);
     let ang = Math.abs((rad * 180) / Math.PI);
     if (ang > 180) ang = 360 - ang;
@@ -369,7 +370,6 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
       }
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
       if (results.landmarks && results.landmarks.length > 0) {
         const lm = results.landmarks[0];
@@ -457,8 +457,9 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
             const kHip = detectedSide === "LEFT" ? lh : rh;
             const kKnee = detectedSide === "LEFT" ? lk : rk;
             const kAnkle = detectedSide === "LEFT" ? la : ra;
-            kAng = kneeAngle(kHip, kKnee, kAnkle);
-            kneeStraight = kAng >= KNEE_STRAIGHT_THRESHOLD;
+            kAng = kneeAngle(kHip, kKnee, kAnkle, video.videoWidth || 640, video.videoHeight || 480);
+            st.current.kneeSmooth = st.current.kneeSmooth * 0.5 + kAng * 0.5;
+            kneeStraight = st.current.kneeSmooth >= KNEE_STRAIGHT_THRESHOLD;
           }
 
           const raw = smooth >= RAISE_ANGLE_THRESHOLD ? "DOWN" : smooth >= 15 ? "MID" : "UP";
@@ -649,6 +650,7 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
       upFrames: 0,
       kneeBentDuringRep: false,
       smooth: 0,
+      kneeSmooth: 180,
       side: "RIGHT",
       reps: 0,
       goodReps: 0,
@@ -1014,13 +1016,12 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
 
         {/* CENTER SCREEN: Patient Live Webcam + MediaPipe (without Reps and Model Last Rep boxes) */}
         <div
-          className={`flex-[1.15] min-w-0 relative bg-gray-900 rounded-xl overflow-hidden shadow-2xl border transition-all duration-300 flex flex-col ${
-            lastRepQuality === "good"
+          className={`flex-[1.15] min-w-0 relative bg-gray-900 rounded-xl overflow-hidden shadow-2xl border transition-all duration-300 flex flex-col ${lastRepQuality === "good"
               ? "border-green-500 shadow-[0_0_25px_rgba(34,197,94,0.35)]"
               : lastRepQuality === "bad"
                 ? "border-red-500 shadow-[0_0_25px_rgba(239,68,68,0.35)]"
                 : "border-gray-700"
-          }`}
+            }`}
         >
           <div className="h-12 bg-gray-900 flex items-center justify-between px-4 border-b border-gray-800 shrink-0">
             <span className="text-white font-medium text-sm flex items-center gap-2">
@@ -1031,11 +1032,10 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
               <button
                 type="button"
                 onClick={toggleVoice}
-                className={`px-2.5 py-1 rounded-full border transition-colors inline-flex items-center gap-1.5 ${
-                  voiceEnabled
+                className={`px-2.5 py-1 rounded-full border transition-colors inline-flex items-center gap-1.5 ${voiceEnabled
                     ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50 hover:bg-emerald-500/30"
                     : "bg-gray-700/60 text-gray-400 border-gray-600 hover:bg-gray-700"
-                }`}
+                  }`}
                 title={voiceEnabled ? "Mute voice correction" : "Enable voice correction"}
               >
                 {voiceEnabled ? (
@@ -1064,13 +1064,12 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
               ref={webcamRef}
               audio={false}
               mirrored={true}
-              className={`absolute inset-0 w-full h-full object-cover ${
-                isRunning ? "opacity-0 pointer-events-none" : ""
-              }`}
+              className="absolute inset-0 w-full h-full object-cover opacity-100 pointer-events-none"
               videoConstraints={{
                 facingMode: "user",
                 width: 640,
                 height: 480,
+                frameRate: { ideal: 30, max: 30 },
               }}
             />
             <canvas
@@ -1088,11 +1087,10 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
                 </div>
               ) : (
                 <div
-                  className={`px-3.5 py-1 rounded-full text-xs font-semibold backdrop-blur-md border shadow-md whitespace-nowrap inline-flex items-center gap-1.5 ${
-                    !ready
+                  className={`px-3.5 py-1 rounded-full text-xs font-semibold backdrop-blur-md border shadow-md whitespace-nowrap inline-flex items-center gap-1.5 ${!ready
                       ? "bg-yellow-500/90 text-black border-yellow-300"
                       : "bg-black/70 text-gray-200 border-white/15"
-                  }`}
+                    }`}
                 >
                   {!ready && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
                   {!ready ? readyMsg : "Front view: face the camera with feet together"}
@@ -1156,13 +1154,12 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
           <div className="flex-1 p-3.5 flex flex-col gap-3 overflow-y-auto bg-gray-950/70">
             {/* Telemetry & Form Card */}
             <div
-              className={`bg-gray-900/90 rounded-xl p-3.5 border transition-all duration-300 space-y-2.5 ${
-                lastRepQuality === "good"
+              className={`bg-gray-900/90 rounded-xl p-3.5 border transition-all duration-300 space-y-2.5 ${lastRepQuality === "good"
                   ? "border-green-500/60 shadow-[0_0_16px_rgba(34,197,94,0.12)]"
                   : lastRepQuality === "bad"
                     ? "border-red-500/60 shadow-[0_0_16px_rgba(239,68,68,0.12)]"
                     : "border-gray-800"
-              }`}
+                }`}
             >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold tracking-wider uppercase text-cyan-300">
@@ -1170,13 +1167,12 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
                 </span>
                 <div className="flex items-center gap-2 text-xs">
                   <span
-                    className={`px-2 py-0.5 rounded font-bold tracking-wide text-[11px] ${
-                      activeSide === "LEFT"
+                    className={`px-2 py-0.5 rounded font-bold tracking-wide text-[11px] ${activeSide === "LEFT"
                         ? "bg-indigo-500/30 text-indigo-200 border border-indigo-400/50"
                         : activeSide === "RIGHT"
                           ? "bg-purple-500/30 text-purple-200 border border-purple-400/50"
                           : "bg-gray-700/60 text-gray-300 border border-gray-600"
-                    }`}
+                      }`}
                   >
                     {activeSide === "LEFT"
                       ? "LEFT LEG"
@@ -1227,15 +1223,14 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
               <div className="bg-gray-950/70 border border-gray-800/80 rounded-lg px-3 py-2 text-xs flex items-center justify-between gap-2">
                 <span className="text-gray-400 shrink-0">Feedback:</span>
                 <b
-                  className={`truncate ${
-                    cueType === "good"
+                  className={`truncate ${cueType === "good"
                       ? "text-green-300"
                       : cueType === "bad"
                         ? "text-red-300"
                         : cueType === "warning"
                           ? "text-yellow-300"
                           : "text-cyan-300"
-                  }`}
+                    }`}
                 >
                   {cue || `${avgAngle}°`}
                 </b>
@@ -1256,13 +1251,12 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
 
             {/* Reps Card */}
             <div
-              className={`bg-gray-900/90 rounded-xl p-3.5 border transition-all duration-300 space-y-3 ${
-                lastRepQuality === "good"
+              className={`bg-gray-900/90 rounded-xl p-3.5 border transition-all duration-300 space-y-3 ${lastRepQuality === "good"
                   ? "border-green-500/60 shadow-[0_0_18px_rgba(34,197,94,0.12)]"
                   : lastRepQuality === "bad"
                     ? "border-red-500/60 shadow-[0_0_18px_rgba(239,68,68,0.12)]"
                     : "border-gray-800"
-              }`}
+                }`}
             >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold tracking-wider uppercase text-gray-400">
@@ -1339,13 +1333,12 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2 text-xs font-semibold text-gray-200">
                           <span
-                            className={`w-2.5 h-2.5 rounded-full inline-block ${
-                              liveModel.lastRep.repQualityPercent >= 75
+                            className={`w-2.5 h-2.5 rounded-full inline-block ${liveModel.lastRep.repQualityPercent >= 75
                                 ? "bg-green-500 shadow-[0_0_6px_#22c55e]"
                                 : liveModel.lastRep.repQualityPercent >= 50
                                   ? "bg-orange-400 shadow-[0_0_6px_#fb923c]"
                                   : "bg-red-500 shadow-[0_0_6px_#ef4444]"
-                            }`}
+                              }`}
                           />
                           <span>Rep {liveModel.lastRep.repNumber} Quality</span>
                         </div>
@@ -1355,13 +1348,12 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
                       </div>
                       <div className="h-1.5 w-full rounded-full bg-gray-800 overflow-hidden">
                         <div
-                          className={`h-full rounded-full transition-all duration-300 ${
-                            liveModel.lastRep.repQualityPercent >= 75
+                          className={`h-full rounded-full transition-all duration-300 ${liveModel.lastRep.repQualityPercent >= 75
                               ? "bg-green-500"
                               : liveModel.lastRep.repQualityPercent >= 50
                                 ? "bg-orange-400"
                                 : "bg-red-500"
-                          }`}
+                            }`}
                           style={{ width: `${liveModel.lastRep.repQualityPercent}%` }}
                         />
                       </div>
