@@ -1,7 +1,7 @@
 // src/three/ExerciseReplay.tsx
 import { useState } from "react";
 import { Pause, Play, X } from "lucide-react";
-import Coach3D from "./Coach3D";
+import Coach3D, { type CoachExerciseType } from "./Coach3D";
 
 export interface ReplayFrame {
   abduction: number;
@@ -12,10 +12,16 @@ export interface ReplayFrame {
 interface Props {
   frames: ReplayFrame[];
   side: "LEFT" | "RIGHT";
+  exerciseType?: CoachExerciseType;
   onClose: () => void;
 }
 
-export default function ExerciseReplay({ frames, side, onClose }: Props) {
+export default function ExerciseReplay({
+  frames,
+  side,
+  exerciseType = "leg_raise",
+  onClose,
+}: Props) {
   const [isPlaying, setIsPlaying] = useState(true);
   const [speed, setSpeed] = useState(1);
   const [frameIdx, setFrameIdx] = useState(0);
@@ -23,12 +29,25 @@ export default function ExerciseReplay({ frames, side, onClose }: Props) {
   const current = frames[frameIdx];
   const issues = current?.issues ?? [];
 
+  const titleLabel =
+    exerciseType === "squat"
+      ? "Squat"
+      : exerciseType === "bicep_curl"
+        ? `Bicep Curl (${side} arm)`
+        : `${side} leg`;
+  const angleLabel =
+    exerciseType === "squat"
+      ? "Knee angle"
+      : exerciseType === "bicep_curl"
+        ? "Elbow angle"
+        : "Raise angle";
+
   return (
     <div className="fixed inset-0 bg-black/95 z-50 flex flex-col">
       {/* Header */}
       <div className="flex items-center justify-between p-4 bg-gray-900 border-b border-gray-700">
         <h2 className="text-xl font-bold text-white">
-          Correction Replay — {side} leg{" "}
+          Correction Replay — {titleLabel}{" "}
           <span className="text-white/50 text-sm font-normal">
             (mirrored view, same side as your live camera)
           </span>
@@ -45,6 +64,7 @@ export default function ExerciseReplay({ frames, side, onClose }: Props) {
       <div className="flex-1 min-h-0 relative">
         <Coach3D
           mode="replay"
+          exerciseType={exerciseType}
           replayAngles={frames.map((f) => f.abduction)}
           replayIssues={frames.map((f) => f.issues)}
           replaySide={side}
@@ -55,7 +75,7 @@ export default function ExerciseReplay({ frames, side, onClose }: Props) {
 
         <div className="absolute top-4 left-4 space-y-2 pointer-events-none">
           <div className="bg-black/70 text-white px-4 py-2 rounded-lg text-sm">
-            Frame {frameIdx + 1}/{frames.length} • Raise angle:{" "}
+            Frame {frames.length > 0 ? frameIdx + 1 : 0}/{frames.length} • {angleLabel}:{" "}
             <b>{Math.round(current?.abduction ?? 0)}°</b>
           </div>
           {issues.length > 0 ? (

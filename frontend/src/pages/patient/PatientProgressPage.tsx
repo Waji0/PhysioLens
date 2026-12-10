@@ -15,6 +15,7 @@ import {
 import { Activity, Calendar, Dumbbell, TrendingUp } from "lucide-react";
 import { usePatientHistory, usePatientPlans } from "@/api/patient";
 import { useExerciseLibrary } from "@/api/roles";
+import SessionAnalysisModal from "@/components/SessionAnalysisModal";
 
 interface SessionItem {
   id: string;
@@ -37,6 +38,7 @@ export default function PatientProgressPage() {
   const { data: library } = useExerciseLibrary();
   const [activeTab, setActiveTab] = useState<ProgressTab>("overall");
   const [selectedExerciseKey, setSelectedExerciseKey] = useState<string>("");
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
 
   const exerciseNameMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -567,6 +569,7 @@ export default function PatientProgressPage() {
                             <th className="py-2.5 pr-4 font-medium">Avg Angle</th>
                             <th className="py-2.5 pr-4 font-medium">Score</th>
                             <th className="py-2.5 pr-4 font-medium">Status</th>
+                            <th className="py-2.5 pr-4 font-medium">AI Report</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -595,6 +598,15 @@ export default function PatientProgressPage() {
                                   </span>
                                 )}
                               </td>
+                              <td className="py-3 pr-4">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedSessionId(s.id)}
+                                  className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 hover:underline"
+                                >
+                                  View Report
+                                </button>
+                              </td>
                             </tr>
                           ))}
                         </tbody>
@@ -607,6 +619,11 @@ export default function PatientProgressPage() {
           )}
         </>
       )}
+
+      <SessionAnalysisModal
+        sessionId={selectedSessionId}
+        onClose={() => setSelectedSessionId(null)}
+      />
     </div>
   );
 }

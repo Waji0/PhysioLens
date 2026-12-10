@@ -3,7 +3,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.services import auth as auth_service
-from app.schemas.auth import LoginRequest, Token, Message
+from app.services import email as email_service
+from app.schemas.auth import (
+    LoginRequest,
+    Token,
+    Message,
+    RefreshRequest,
+    VerifyEmailRequest,
+    ResendVerificationRequest,
+    ForgotPasswordRequest,
+    ResetPasswordRequest,
+)
 from app.schemas.user import (
     PatientCreate,
     PhysioCreate,
@@ -17,47 +27,62 @@ from app.schemas.user import (
 from app.api.deps import get_current_user, invalidate_user_snapshot
 from app.models.user import User
 
-from app.schemas.auth import RefreshRequest
-
-
 
 router = APIRouter()
 
 @router.post("/register/patient", response_model=Message)
 async def register_patient(user_in: PatientCreate, db: AsyncSession = Depends(get_db)):
     user, raw_token = await auth_service.register_patient(db, user_in)
-    
-    # TODO: Send real email here. For FYP dev, print the link.
-    verification_link = f"http://localhost:8000/api/v1/auth/verify-email?token={raw_token}"
-    print(f"--- EMAIL VERIFICATION LINK FOR {user.email} ---")
-    print(verification_link)
-    print("-------------------------------------------------")
-
+    await email_service.send_verification_email(user.email, user.full_name, raw_token)
     return {"message": "Registration successful. Please check your email to verify your account."}
 
 @router.post("/register/physio", response_model=Message)
 async def register_physio(user_in: PhysioCreate, db: AsyncSession = Depends(get_db)):
     user, raw_token = await auth_service.register_physio(db, user_in)
-    verification_link = f"http://localhost:8000/api/v1/auth/verify-email?token={raw_token}"
-    print(f"--- EMAIL VERIFICATION LINK FOR {user.email} ---")
-    print(verification_link)
+    await email_service.send_verification_email(user.email, user.full_name, raw_token)
     return {"message": "Registration successful. Please verify your email. Admin approval is pending."}
 
 @router.post("/register/doctor", response_model=Message)
 async def register_doctor(user_in: DoctorCreate, db: AsyncSession = Depends(get_db)):
     user, raw_token = await auth_service.register_doctor(db, user_in)
-    verification_link = f"http://localhost:8000/api/v1/auth/verify-email?token={raw_token}"
-    print(f"--- EMAIL VERIFICATION LINK FOR {user.email} ---")
-    print(verification_link)
+    await email_service.send_verification_email(user.email, user.full_name, raw_token)
     return {"message": "Registration successful. Please verify your email. Admin approval is pending."}
 
 @router.get("/verify-email", response_model=Message)
-async def verify_email(token: str, db: AsyncSession = Depends(get_db)):
+async def verify_email_get(token: str, db: AsyncSession = Depends(get_db)):
     user = await auth_service.verify_email(db, token)
     if user.role.value == "PATIENT":
         return {"message": "Email verified. You can now log in."}
-    else:
-        return {"message": "Email verified. Your account is now pending admin approval."}
+    return {"message": "Email verified. Your account is now pending admin approval."}
+
+@router.post("/verify-email", response_model=Message)
+async def verify_email_post(body: VerifyEmailRequest, db: AsyncSession = Depends(get_db)):
+    user = await auth_service.verify_email(db, body.token)
+    if user.role.value == "PATIENT":
+        return {"message": "Email verified. You can now log in."}
+    return {"message": "Email verified. Your account is now pending admin approval."}
+
+@router.post("/resend-verification", response_model=Message)
+async def resend_verification(body: ResendVerificationRequest, db: AsyncSession = Depends(get_db)):
+    result = await auth_service.create_resend_verification_token(db, body.email)
+    if result:
+        user, raw_token = result
+        await email_service.send_verification_email(user.email, user.full_name, raw_token)
+    return {"message": "If an unverified account exists for that email, a new verification link has been sent."}
+
+@router.post("/forgot-password", response_model=Message)
+async def forgot_password(body: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)):
+    result = await auth_service.create_password_reset_token(db, body.email)
+    if result:
+        user, raw_token = result
+        await email_service.send_password_reset_email(user.email, user.full_name, raw_token)
+    return {"message": "If an account exists for that email, a password reset link has been sent."}
+
+@router.post("/reset-password", response_model=Message)
+async def reset_password(body: ResetPasswordRequest, db: AsyncSession = Depends(get_db)):
+    user = await auth_service.reset_password_with_token(db, body.token, body.new_password)
+    invalidate_user_snapshot(user.id)
+    return {"message": "Password has been reset successfully. You can now log in."}
 
 @router.post("/login", response_model=Token)
 async def login(request: Request, credentials: LoginRequest, db: AsyncSession = Depends(get_db)):

@@ -15,17 +15,31 @@ export function getPoseLandmarker(): Promise<PoseLandmarker> {
   if (!landmarkerPromise) {
     landmarkerPromise = (async () => {
       const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
-      return PoseLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: POSE_MODEL_URL,
-          delegate: "GPU",
-        },
-        runningMode: "VIDEO",
+      const commonOptions = {
+        runningMode: "VIDEO" as const,
         numPoses: 1,
         minPoseDetectionConfidence: 0.55,
         minPosePresenceConfidence: 0.55,
         minTrackingConfidence: 0.55,
-      });
+      };
+      try {
+        return await PoseLandmarker.createFromOptions(vision, {
+          ...commonOptions,
+          baseOptions: {
+            modelAssetPath: POSE_MODEL_URL,
+            delegate: "GPU",
+          },
+        });
+      } catch (gpuErr) {
+        console.warn("[PoseLandmarker] GPU delegate failed, falling back to CPU:", gpuErr);
+        return await PoseLandmarker.createFromOptions(vision, {
+          ...commonOptions,
+          baseOptions: {
+            modelAssetPath: POSE_MODEL_URL,
+            delegate: "CPU",
+          },
+        });
+      }
     })().catch((err) => {
       landmarkerPromise = null;
       throw err;

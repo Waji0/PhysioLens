@@ -2,13 +2,13 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
 from fastapi import HTTPException, status
 from uuid import UUID
 
 from app.models.user import User, PatientProfile, PhysiotherapistProfile, OrthopedicDoctorProfile, UserRole, ApprovalStatus
-from app.models.auth import EmailVerificationToken, RefreshSession
+from app.models.auth import EmailVerificationToken, PasswordResetToken, RefreshSession
 from app.schemas.user import PatientCreate, PhysioCreate, DoctorCreate, UserProfileUpdate
 from app.core.security import (
     get_password_hash, verify_password, create_access_token, 
@@ -20,8 +20,26 @@ from app.core.security import decode_token
 
 
 async def get_user_by_email(db: AsyncSession, email: str) -> Optional[User]:
-    result = await db.execute(select(User).where(User.email == email))
+    normalized = email.strip().lower()
+    result = await db.execute(select(User).where(func.lower(User.email) == normalized))
     return result.scalar_one_or_none()
+
+
+async def _normalize_and_check_mobile(db: AsyncSession, mobile: Optional[str]) -> Optional[str]:
+    cleaned = mobile.strip() if mobile and mobile.strip() else None
+    if cleaned:
+        existing = await db.execute(select(User.id).where(User.mobile == cleaned))
+        if existing.scalar_one_or_none():
+            raise HTTPException(status_code=409, detail="Mobile number is already in use")
+    return cleaned
+
+
+async def _check_license_unique(db: AsyncSession, profile_cls, license_number: str) -> str:
+    cleaned = license_number.strip()
+    existing = await db.execute(select(profile_cls.user_id).where(profile_cls.license_number == cleaned))
+    if existing.scalar_one_or_none():
+        raise HTTPException(status_code=409, detail="License number is already registered")
+    return cleaned
 
 async def _create_verification_token(db: AsyncSession, user_id: UUID) -> str:
     raw_token = create_email_verification_token()
@@ -36,18 +54,19 @@ async def _create_verification_token(db: AsyncSession, user_id: UUID) -> str:
     return raw_token
 
 async def register_patient(db: AsyncSession, user_in: PatientCreate) -> Tuple[User, str]:
-    existing_user = await get_user_by_email(db, user_in.email)
+    normalized_email = user_in.email.strip().lower()
+    existing_user = await get_user_by_email(db, normalized_email)
     if existing_user:
         raise HTTPException(status_code=400, detail="Email already registered")
 
+    cleaned_mobile = await _normalize_and_check_mobile(db, user_in.mobile)
     hashed_password = get_password_hash(user_in.password)
     
     new_user = User(
-        email=user_in.email,
+        email=normalized_email,
         full_name=user_in.full_name,
         password_hash=hashed_password,
-        # mobile=user_in.mobile,
-        mobile=user_in.mobile if user_in.mobile and user_in.mobile.strip() else None,
+        mobile=cleaned_mobile,
         address=user_in.address,
         dob=user_in.dob,
         gender=user_in.gender,
@@ -73,17 +92,20 @@ async def register_patient(db: AsyncSession, user_in: PatientCreate) -> Tuple[Us
     return new_user, raw_token
 
 async def register_physio(db: AsyncSession, user_in: PhysioCreate) -> Tuple[User, str]:
-    existing_user = await get_user_by_email(db, user_in.email)
+    normalized_email = user_in.email.strip().lower()
+    existing_user = await get_user_by_email(db, normalized_email)
     if existing_user:
         raise HTTPException(status_code=400, detail="Email already registered")
 
+    cleaned_mobile = await _normalize_and_check_mobile(db, user_in.mobile)
+    cleaned_license = await _check_license_unique(db, PhysiotherapistProfile, user_in.license_number)
     hashed_password = get_password_hash(user_in.password)
     
     new_user = User(
-        email=user_in.email,
+        email=normalized_email,
         full_name=user_in.full_name,
         password_hash=hashed_password,
-        mobile=user_in.mobile,
+        mobile=cleaned_mobile,
         address=user_in.address,
         dob=user_in.dob,
         gender=user_in.gender,
@@ -97,7 +119,7 @@ async def register_physio(db: AsyncSession, user_in: PhysioCreate) -> Tuple[User
 
     profile = PhysiotherapistProfile(
         user_id=new_user.id,
-        license_number=user_in.license_number,
+        license_number=cleaned_license,
         specialization=user_in.specialization,
         experience_years=user_in.experience_years
     )
@@ -110,17 +132,20 @@ async def register_physio(db: AsyncSession, user_in: PhysioCreate) -> Tuple[User
     return new_user, raw_token
 
 async def register_doctor(db: AsyncSession, user_in: DoctorCreate) -> Tuple[User, str]:
-    existing_user = await get_user_by_email(db, user_in.email)
+    normalized_email = user_in.email.strip().lower()
+    existing_user = await get_user_by_email(db, normalized_email)
     if existing_user:
         raise HTTPException(status_code=400, detail="Email already registered")
 
+    cleaned_mobile = await _normalize_and_check_mobile(db, user_in.mobile)
+    cleaned_license = await _check_license_unique(db, OrthopedicDoctorProfile, user_in.license_number)
     hashed_password = get_password_hash(user_in.password)
     
     new_user = User(
-        email=user_in.email,
+        email=normalized_email,
         full_name=user_in.full_name,
         password_hash=hashed_password,
-        mobile=user_in.mobile,
+        mobile=cleaned_mobile,
         address=user_in.address,
         dob=user_in.dob,
         gender=user_in.gender,
@@ -134,7 +159,7 @@ async def register_doctor(db: AsyncSession, user_in: DoctorCreate) -> Tuple[User
 
     profile = OrthopedicDoctorProfile(
         user_id=new_user.id,
-        license_number=user_in.license_number,
+        license_number=cleaned_license,
         specialization=user_in.specialization,
         hospital_affiliation=user_in.hospital_affiliation
     )
@@ -423,6 +448,60 @@ async def change_user_password(
         )
 
     user.password_hash = get_password_hash(new_password)
-    await db.commit()
+    # Revoke all active refresh sessions so stolen/old tokens cannot be reused
+    await revoke_all_sessions(db, user.id)
     return True
+
+
+async def create_resend_verification_token(db: AsyncSession, email: str) -> Optional[Tuple[User, str]]:
+    """Create a fresh verification token if user exists and is not yet verified."""
+    user = await get_user_by_email(db, email)
+    if not user or user.is_email_verified:
+        return None
+    raw_token = await _create_verification_token(db, user.id)
+    await db.commit()
+    return user, raw_token
+
+
+async def create_password_reset_token(db: AsyncSession, email: str) -> Optional[Tuple[User, str]]:
+    """Create a 1-hour single-use password reset token if user exists."""
+    user = await get_user_by_email(db, email)
+    if not user:
+        return None
+    raw_token = create_email_verification_token()
+    token_hash = get_token_hash(raw_token)
+    db_token = PasswordResetToken(
+        user_id=user.id,
+        token_hash=token_hash,
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    db.add(db_token)
+    await db.commit()
+    return user, raw_token
+
+
+async def reset_password_with_token(db: AsyncSession, token: str, new_password: str) -> User:
+    """Validate reset token, update password, mark token used, and revoke all refresh sessions."""
+    token_hash = get_token_hash(token)
+    result = await db.execute(
+        select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash)
+    )
+    db_token = result.scalar_one_or_none()
+
+    if not db_token or db_token.used_at is not None:
+        raise HTTPException(status_code=400, detail="Invalid or already used reset token")
+
+    if db_token.expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Password reset token has expired")
+
+    user_res = await db.execute(select(User).where(User.id == db_token.user_id))
+    user = user_res.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    user.password_hash = get_password_hash(new_password)
+    db_token.used_at = datetime.now(timezone.utc)
+    # Revoke all active refresh sessions (also commits user + token updates)
+    await revoke_all_sessions(db, user.id)
+    return user
 

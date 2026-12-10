@@ -252,11 +252,17 @@ async def list_doctors_full(db: AsyncSession):
 
 # NEW: Care teams (who is under whom)
 async def get_care_teams(db: AsyncSession):
-    """Get all patients with their assigned physio and doctor."""
+    """Get all patients with their assigned physio and doctor (deduplicated per patient)."""
     physio_u = aliased(User)
     doc_u = aliased(User)
     stmt = (
-        select(User, CoachAssignment.physio_id, physio_u.full_name, doc_u.full_name)
+        select(
+            User,
+            CoachAssignment.physio_id,
+            physio_u.full_name,
+            PatientProfile.assigned_doctor_id,
+            doc_u.full_name,
+        )
         .join(PatientProfile, PatientProfile.user_id == User.id)
         .outerjoin(
             CoachAssignment,
@@ -265,24 +271,35 @@ async def get_care_teams(db: AsyncSession):
         .outerjoin(physio_u, physio_u.id == CoachAssignment.physio_id)
         .outerjoin(doc_u, doc_u.id == PatientProfile.assigned_doctor_id)
         .where(User.role == UserRole.PATIENT)
-        .order_by(User.full_name)
+        .order_by(User.full_name, CoachAssignment.responded_at.desc())
     )
     rows = (await db.execute(stmt)).all()
-    return [
-        {
-            "patient_id": str(u.id),
-            "patient_name": u.full_name,
-            "patient_email": u.email,
-            "physio_id": str(pid) if pid else None,
-            "physio_name": pn,
-            "doctor_name": dn,
-        }
-        for u, pid, pn, dn in rows
-    ]
+    seen: dict[str, dict] = {}
+    for u, pid, pn, did, dn in rows:
+        uid = str(u.id)
+        if uid not in seen:
+            seen[uid] = {
+                "patient_id": uid,
+                "patient_name": u.full_name,
+                "patient_email": u.email,
+                "physio_id": str(pid) if pid else None,
+                "physio_name": pn,
+                "doctor_id": str(did) if did else None,
+                "doctor_name": dn,
+            }
+    return list(seen.values())
 
 
 # NEW: Admin can assign physio to patient (override)
 async def assign_physio_to_patient(db: AsyncSession, patient_id, physio_id, admin: User):
+    # Verify patient exists and has PATIENT role
+    patient_stmt = select(User.id).where(
+        User.id == patient_id,
+        User.role == UserRole.PATIENT,
+    )
+    if not (await db.execute(patient_stmt)).scalar_one_or_none():
+        raise HTTPException(404, "Patient not found")
+
     # Verify physio exists and is approved
     stmt = select(User).where(
         User.id == physio_id,

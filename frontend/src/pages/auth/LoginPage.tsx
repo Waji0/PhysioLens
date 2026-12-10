@@ -29,11 +29,27 @@ export default function LoginPage() {
   // FYP Specific States
   const [pendingApproval, setPendingApproval] = useState(false);
   const [rejectionReason, setRejectionReason] = useState<string | null>(null);
+  const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
   const [generalError, setGeneralError] = useState<string | null>(null);
+
+  const handleResendVerification = async () => {
+    if (!unverifiedEmail || resending) return;
+    setResending(true);
+    try {
+      const res = await authApi.resendVerification(unverifiedEmail);
+      toast.success(res.message);
+    } catch {
+      toast.error("Failed to resend verification email.");
+    } finally {
+      setResending(false);
+    }
+  };
 
   const onSubmit = async (data: LoginForm) => {
     setPendingApproval(false);
     setRejectionReason(null);
+    setUnverifiedEmail(null);
     setGeneralError(null);
 
     try {
@@ -69,6 +85,7 @@ export default function LoginPage() {
         } else if (detail.includes("Account rejected:")) {
           setRejectionReason(detail.replace("Account rejected:", "").trim());
         } else if (detail.includes("Email not verified")) {
+          setUnverifiedEmail(data.email);
           setGeneralError("Please verify your email before logging in.");
         } else {
           setGeneralError(detail);
@@ -99,8 +116,18 @@ export default function LoginPage() {
           </div>
         )}
         {generalError && (
-          <div className="p-3 bg-red-50 border border-red-200 text-red-800 text-sm rounded-md">
-            {generalError}
+          <div className="p-3 bg-red-50 border border-red-200 text-red-800 text-sm rounded-md space-y-2">
+            <p>{generalError}</p>
+            {unverifiedEmail && (
+              <button
+                type="button"
+                onClick={handleResendVerification}
+                disabled={resending}
+                className="text-xs font-semibold text-blue-700 hover:underline disabled:opacity-50"
+              >
+                {resending ? "Sending verification email..." : "Resend verification email"}
+              </button>
+            )}
           </div>
         )}
 
@@ -112,7 +139,12 @@ export default function LoginPage() {
           </div>
 
           <div className="space-y-1">
-            <Label htmlFor="password">Password</Label>
+            <div className="flex items-center justify-between">
+              <Label htmlFor="password">Password</Label>
+              <Link to="/forgot-password" className="text-xs text-blue-600 hover:underline">
+                Forgot password?
+              </Link>
+            </div>
             <Input id="password" type="password" {...register("password")} />
             {errors.password && <p className="text-xs text-red-500">{errors.password.message}</p>}
           </div>

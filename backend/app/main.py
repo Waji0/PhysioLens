@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from app.api.v1.api import api_router
 from app.core.config import settings
+from app.core.database import engine
 from app.services.neural_stride_analyzer import get_legraise_classifier
 
 logger = logging.getLogger(__name__)
@@ -20,6 +21,7 @@ async def lifespan(app: FastAPI):
         logger.info("[NeuralStride] CNN-LSTM ONNX classifier preloaded & warmed up")
         print("[NeuralStride] CNN-LSTM ONNX classifier preloaded & warmed up", flush=True)
     yield
+    await engine.dispose()
 
 
 app = FastAPI(title=settings.PROJECT_NAME, lifespan=lifespan)
@@ -28,16 +30,9 @@ app = FastAPI(title=settings.PROJECT_NAME, lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 # --- CORS MIDDLEWARE ---
-origins = [
-    "http://localhost:5173",  # Vite default
-    "http://localhost:3000",  # Create React App default
-    "http://127.0.0.1:5173",
-    "http://127.0.0.1:3000",
-]
-
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=settings.ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],      # Allows all methods (GET, POST, PUT, DELETE, OPTIONS)
     allow_headers=["*"],      # Allows all headers (including Authorization)
@@ -57,3 +52,8 @@ app.include_router(api_router, prefix=settings.API_V1_STR)
 @app.get("/")
 async def root():
     return {"message": "Physio Platform API is running"}
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}

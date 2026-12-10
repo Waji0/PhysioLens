@@ -37,9 +37,9 @@ def issue_display_name(code, exercise_name=None):
 class SessionTracker:
     """Records workout session data."""
     
-    def __init__(self, exercise_name=None):
+    def __init__(self, exercise_name=None, start_time=None):
         self.exercise_name = exercise_name
-        self.start_time = time.time()
+        self.start_time = start_time if start_time is not None else time.time()
         self.end_time = None
         self.reps = []
         self.total_reps = 0
@@ -47,13 +47,14 @@ class SessionTracker:
         self.form_issue_reps = 0
         self.form_issue_breakdown = {}
     
-    def log_rep(self, rep_number, had_form_issues, issues, avg_knee_angle, side=None):
+    def log_rep(self, rep_number, had_form_issues, issues, avg_knee_angle, side=None, timestamp=None):
         """Log a completed rep."""
         self.total_reps += 1
+        rep_time = timestamp if timestamp is not None else time.time()
         
         rep_data = {
             "rep": rep_number,
-            "timestamp": time.time() - self.start_time,
+            "timestamp": max(0.0, rep_time - self.start_time),
             "clean": not had_form_issues,
             "issues": issues.copy() if issues else [],
             "avg_knee_angle": round(avg_knee_angle, 1),
@@ -70,13 +71,13 @@ class SessionTracker:
         else:
             self.clean_reps += 1
     
-    def end_session(self):
+    def end_session(self, end_time=None):
         """Record session end time."""
-        self.end_time = time.time()
+        self.end_time = end_time if end_time is not None else time.time()
     
     def get_summary(self):
         """Build summary dictionary."""
-        elapsed = (self.end_time or time.time()) - self.start_time
+        elapsed = max(0.0, (self.end_time if self.end_time is not None else time.time()) - self.start_time)
         minutes = int(elapsed) // 60
         seconds = int(elapsed) % 60
         

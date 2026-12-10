@@ -289,13 +289,22 @@ async def get_directory_for_patient(db: AsyncSession, patient_id: UUID):
 
 
 async def request_coach(db: AsyncSession, patient_id: UUID, physio_id: UUID):
-    # 1. Check physio exists and is accepting
-    stmt = select(PhysiotherapistProfile).where(PhysiotherapistProfile.user_id == physio_id)
+    # 1. Check physio exists, is approved & active, and is accepting patients
+    stmt = (
+        select(PhysiotherapistProfile)
+        .join(User, User.id == PhysiotherapistProfile.user_id)
+        .where(
+            PhysiotherapistProfile.user_id == physio_id,
+            User.role == UserRole.PHYSIOTHERAPIST,
+            User.approval_status == ApprovalStatus.APPROVED,
+            User.is_active == True,
+        )
+    )
     result = await db.execute(stmt)
     physio_profile = result.scalar_one_or_none()
     
     if not physio_profile or not physio_profile.is_accepting_patients:
-        raise HTTPException(400, "Physiotherapist not found or not accepting patients")
+        raise HTTPException(400, "Physiotherapist not found, not approved, or not accepting patients")
 
     # 2. Check for existing relationship with this physio
     stmt = (

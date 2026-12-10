@@ -23,12 +23,20 @@ export default function RegisterPatientPage() {
   const [error, setError] = useState<string | null>(null);
 
   const onSubmit = async (data: Form) => {
+    setError(null);
     try {
       await authApi.registerPatient(data);
-      toast.success("Account created! Check your terminal/email for the verification link.");
+      toast.success("Account created! Please check your email for the verification link.");
       navigate("/login");
     } catch (err: any) {
-      setError(err.response?.data?.detail || "Registration failed");
+      const detail = err.response?.data?.detail;
+      const msg =
+        typeof detail === "string"
+          ? detail
+          : Array.isArray(detail)
+            ? detail.map((d: any) => d.msg || String(d)).join("; ")
+            : "Registration failed";
+      setError(msg);
     }
   };
 

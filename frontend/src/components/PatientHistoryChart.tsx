@@ -2,11 +2,14 @@ import { format, parseISO } from "date-fns";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 
 export default function PatientHistoryChart({ history }: { history: any[] }) {
-  const data = [...(history || [])].reverse().map((s) => ({
-    date: format(parseISO(s.date), "MMM dd"),
-    score: s.daily_score ?? 0,
-    angle: s.avg_joint_angle ?? 0,
-  }));
+  const data = [...(history || [])]
+    .filter((s) => !s.tracking_lost && s.daily_score != null)
+    .reverse()
+    .map((s) => ({
+      date: format(parseISO(s.date), "MMM dd"),
+      score: s.daily_score,
+      angle: s.avg_joint_angle ?? 0,
+    }));
 
   if (data.length === 0) return <p className="text-sm text-gray-500">No sessions recorded yet.</p>;
 

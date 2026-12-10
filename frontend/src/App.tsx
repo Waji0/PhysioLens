@@ -10,6 +10,9 @@ import { roleHome } from "@/api/auth";
 import LoginPage from "@/pages/auth/LoginPage";
 import RegisterPatientPage from "@/pages/auth/RegisterPatientPage";
 import RegisterProfessionalPage from "@/pages/auth/RegisterProfessionalPage";
+import VerifyEmailPage from "@/pages/auth/VerifyEmailPage";
+import ForgotPasswordPage from "@/pages/auth/ForgotPasswordPage";
+import ResetPasswordPage from "@/pages/auth/ResetPasswordPage";
 import ForbiddenPage from "@/pages/errors/ForbiddenPage";
 import NotFoundPage from "@/pages/errors/NotFoundPage";
 
@@ -62,6 +65,9 @@ export default function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register/patient" element={<RegisterPatientPage />} />
         <Route path="/register/professional" element={<RegisterProfessionalPage />} />
+        <Route path="/verify-email" element={<VerifyEmailPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/403" element={<ForbiddenPage />} />
 
         <Route element={<ProtectedRoute />}>

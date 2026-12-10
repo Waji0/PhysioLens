@@ -28,6 +28,7 @@ export const useRequestCoach = () => {
   return useMutation({
     mutationFn: (physioId: string) => api.post("/coach/request", { physio_id: physioId }),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["coachDirectory"] });
       queryClient.invalidateQueries({ queryKey: ["patientPlans"] });
     },
   });

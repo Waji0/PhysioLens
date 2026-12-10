@@ -61,6 +61,9 @@ export const useApprovePro = () => {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["pendingPros"] });
       qc.invalidateQueries({ queryKey: ["adminStats"] });
+      qc.invalidateQueries({ queryKey: ["adminPhysios"] });
+      qc.invalidateQueries({ queryKey: ["adminDoctors"] });
+      qc.invalidateQueries({ queryKey: ["auditLogs"] });
     },
   });
 };
@@ -70,7 +73,11 @@ export const useRejectPro = () => {
   return useMutation({
     mutationFn: ({ id, reason }: { id: string; reason: string }) =>
       api.post(`/admin/professionals/${id}/reject`, { rejection_reason: reason }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["pendingPros"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["pendingPros"] });
+      qc.invalidateQueries({ queryKey: ["adminStats"] });
+      qc.invalidateQueries({ queryKey: ["auditLogs"] });
+    },
   });
 };
 
@@ -79,7 +86,12 @@ export const useAssignDoctor = () => {
   return useMutation({
     mutationFn: ({ patientId, doctorId }: { patientId: string; doctorId: string }) =>
       api.post(`/admin/patients/${patientId}/assign-doctor`, { doctor_id: doctorId }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["adminPatients"] }),
+    onSuccess: (_data, variables) => {
+      qc.invalidateQueries({ queryKey: ["adminPatients"] });
+      qc.invalidateQueries({ queryKey: ["careTeams"] });
+      qc.invalidateQueries({ queryKey: ["adminPatientDetail", variables.patientId] });
+      qc.invalidateQueries({ queryKey: ["auditLogs"] });
+    },
   });
 };
 
@@ -152,7 +164,12 @@ export const useAssignPhysio = () => {
   return useMutation({
     mutationFn: ({ patientId, physioId }: { patientId: string; physioId: string }) =>
       api.post(`/admin/patients/${patientId}/assign-physio`, { physio_id: physioId }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["careTeams"] }),
+    onSuccess: (_data, variables) => {
+      qc.invalidateQueries({ queryKey: ["careTeams"] });
+      qc.invalidateQueries({ queryKey: ["adminPatients"] });
+      qc.invalidateQueries({ queryKey: ["adminPatientDetail", variables.patientId] });
+      qc.invalidateQueries({ queryKey: ["auditLogs"] });
+    },
   });
 };
 

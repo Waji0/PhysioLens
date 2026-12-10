@@ -375,15 +375,19 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 from app.neural_stride import (
-    LegRaiseExercise,
     RepWindowTracker,
     SessionTracker,
+    resolve_exercise_spec,
 )
 
 
 class PoseLandmarkIndex:
     LEFT_SHOULDER = 11
     RIGHT_SHOULDER = 12
+    LEFT_ELBOW = 13
+    RIGHT_ELBOW = 14
+    LEFT_WRIST = 15
+    RIGHT_WRIST = 16
     LEFT_HIP = 23
     RIGHT_HIP = 24
     LEFT_KNEE = 25
@@ -439,6 +443,10 @@ class PoseLandmarkAccessor:
     class PoseLandmark:
         LEFT_SHOULDER = _Landmark(PoseLandmarkIndex.LEFT_SHOULDER)
         RIGHT_SHOULDER = _Landmark(PoseLandmarkIndex.RIGHT_SHOULDER)
+        LEFT_ELBOW = _Landmark(PoseLandmarkIndex.LEFT_ELBOW)
+        RIGHT_ELBOW = _Landmark(PoseLandmarkIndex.RIGHT_ELBOW)
+        LEFT_WRIST = _Landmark(PoseLandmarkIndex.LEFT_WRIST)
+        RIGHT_WRIST = _Landmark(PoseLandmarkIndex.RIGHT_WRIST)
         LEFT_HIP = _Landmark(PoseLandmarkIndex.LEFT_HIP)
         RIGHT_HIP = _Landmark(PoseLandmarkIndex.RIGHT_HIP)
         LEFT_KNEE = _Landmark(PoseLandmarkIndex.LEFT_KNEE)
@@ -490,12 +498,9 @@ def _to_landmark(lm: Union[Dict[str, float], Sequence[float]]) -> MediaPipeLandm
 
 class NeuralStrideAnalyzer:
     def __init__(self, exercise_name: str = "Side Leg Raise"):
-        self.exercise_name = exercise_name
-
-        if exercise_name != "Side Leg Raise":
-            raise ValueError(f"Exercise '{exercise_name}' not supported yet")
-
-        self.exercise = LegRaiseExercise()
+        self.spec = resolve_exercise_spec(exercise_name)
+        self.exercise_name = self.spec.display_name
+        self.exercise = self.spec.detector_factory()
         self.mp_pose = PoseLandmarkAccessor()
 
     def analyze_session(
@@ -508,7 +513,8 @@ class NeuralStrideAnalyzer:
             raise ValueError("landmarks_list and timestamps must have same length")
 
         rep_tracker = RepWindowTracker(idle_state=self.exercise.get_idle_state())
-        session_tracker = SessionTracker(exercise_name=self.exercise_name)
+        start_ts = timestamps[0] if timestamps else time.time()
+        session_tracker = SessionTracker(exercise_name=self.exercise_name, start_time=start_ts)
 
         self.exercise.reset()
 
@@ -536,7 +542,7 @@ class NeuralStrideAnalyzer:
                         self.mp_pose,
                         w=640,
                         h=480,
-                        now=time.time(),
+                        now=timestamp,
                     )
 
                     if result.rep_completed:
@@ -546,6 +552,7 @@ class NeuralStrideAnalyzer:
                             issues=result.rep_issues,
                             avg_knee_angle=result.rep_avg_angle,
                             side=result.rep_side,
+                            timestamp=timestamp,
                         )
 
                     rep_event = rep_tracker.update(
@@ -568,7 +575,8 @@ class NeuralStrideAnalyzer:
                 print(f"[NeuralStride] frame skipped: {e}", flush=True)
                 continue
 
-        session_tracker.end_session()
+        end_ts = timestamps[-1] if timestamps else time.time()
+        session_tracker.end_session(end_time=end_ts)
         rule_summary = session_tracker.get_summary()
 
         # -------------------------------------------------------
@@ -578,7 +586,7 @@ class NeuralStrideAnalyzer:
         classifier_rep_results: List[Dict[str, Any]] = []
         classifier_session_summary: Optional[Dict[str, Any]] = None
 
-        clf_pack = get_legraise_classifier()
+        clf_pack = get_legraise_classifier() if self.spec.has_ml_classifier else None
 
         if clf_pack is not None:
             classifier_available = True

@@ -4,12 +4,12 @@ NeuralStride 3D — Model-Safe Numerical Equivalence Gate (T0–T5)
 Standalone verification script (exits non-zero on any failure).
 
 Gates:
-  T0: Model input signature matches @tf.function _infer contract.
-  T1: Reference eager forward pass vs compiled @tf.function predict_rep (<= 1e-5 raw prob diff).
+  T0: ONNX model input signature matches expected features/mask contract.
+  T1: Direct ONNX session.run() forward pass vs predict_rep() (<= 1e-5 raw prob diff).
   T2: Per-rep predict_rep() vs batched predict_reps_batch() including degraded/empty ValueError slots.
   T3: Full-precision dict landmarks vs compact [x, y, z, v] landmarks (0 drift).
   T4: 7-decimal rounded compact landmarks (JS Math.round(n * 1e7) / 1e7) vs full-precision dict (<= 1e-4).
-  T5: NeuralStrideAnalyzer.analyze_session() integration parity (dict vs 7-decimal compact).
+  T5: NeuralStrideAnalyzer.analyze_session() integration parity (dict vs 7-decimal compact) + replay duration check.
 """
 
 import json
@@ -18,7 +18,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import tensorflow as tf
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
@@ -228,41 +227,32 @@ def load_or_create_fixtures():
     return rep_fixtures, session_fixture
 
 
-def raw_eager_probs(clf: LegRaiseClassifier, rep_frames):
+def raw_onnx_probs(clf: LegRaiseClassifier, rep_frames):
     model_input, mask, _, _ = clf._preprocess(rep_frames, camera_view="front")
-    logits = clf.model(
+    logits = clf.session.run(
+        None,
         {
-            "features": tf.constant(model_input[None, ...], dtype=tf.float32),
-            "mask": tf.constant(mask[None, ...], dtype=tf.float32),
+            "features": model_input[None, ...].astype(np.float32),
+            "mask": mask[None, ...].astype(np.float32),
         },
-        training=False,
-    ).numpy()[0]
-    return _sigmoid(logits)
-
-
-def raw_graph_probs(clf: LegRaiseClassifier, rep_frames):
-    model_input, mask, _, _ = clf._preprocess(rep_frames, camera_view="front")
-    logits = clf._infer(
-        tf.constant(model_input[None, ...], dtype=tf.float32),
-        tf.constant(mask[None, ...], dtype=tf.float32),
-    ).numpy()[0]
+    )[0][0]
     return _sigmoid(logits)
 
 
 def main():
-    print("=== NeuralStride Model-Safe Equivalence Gate (T0–T5) ===")
+    print("=== NeuralStride Model-Safe Equivalence Gate (T0–T5, ONNX Runtime) ===")
     rep_fixtures, session_fixture = load_or_create_fixtures()
     clf = LegRaiseClassifier(threshold_knee=0.3, threshold_shallow=0.5)
 
     # ------------------------------------------------------------------
     # T0: Signature Gate
     # ------------------------------------------------------------------
-    inputs_map = {inp.name.split(":")[0]: (tuple(inp.shape), str(inp.dtype)) for inp in clf.model.inputs}
+    inputs_map = {inp.name: (tuple(inp.shape), inp.type) for inp in clf.session.get_inputs()}
     assert "features" in inputs_map and "mask" in inputs_map, f"Missing model inputs: {inputs_map}"
-    assert inputs_map["features"][0] == (None, 32, 44), f"Unexpected features shape: {inputs_map['features']}"
-    assert inputs_map["mask"][0] == (None, 32), f"Unexpected mask shape: {inputs_map['mask']}"
-    assert "float32" in inputs_map["features"][1], f"Unexpected features dtype: {inputs_map['features']}"
-    assert "float32" in inputs_map["mask"][1], f"Unexpected mask dtype: {inputs_map['mask']}"
+    assert inputs_map["features"][0][1:] == (32, 44), f"Unexpected features shape: {inputs_map['features']}"
+    assert inputs_map["mask"][0][1:] == (32,), f"Unexpected mask shape: {inputs_map['mask']}"
+    assert inputs_map["features"][1] == "tensor(float)", f"Unexpected features dtype: {inputs_map['features']}"
+    assert inputs_map["mask"][1] == "tensor(float)", f"Unexpected mask dtype: {inputs_map['mask']}"
     print("[PASS] T0 Signature Gate:", inputs_map)
 
     # Build 12 synthetic reps (including degraded rep) + fixture reps
@@ -281,22 +271,23 @@ def main():
     all_reps = synthetic_reps + fixture_reps
 
     # ------------------------------------------------------------------
-    # T1: Eager vs Graph
+    # T1: Direct ONNX forward pass vs predict_rep()
     # ------------------------------------------------------------------
     max_t1_diff = 0.0
     for idx, rep in enumerate(all_reps):
         try:
-            p_eager = raw_eager_probs(clf, rep)
-            p_graph = raw_graph_probs(clf, rep)
-            diff = float(np.max(np.abs(p_eager - p_graph)))
-            max_t1_diff = max(max_t1_diff, diff)
-            assert diff <= 1e-5, f"T1 failed on rep {idx}: max prob diff {diff} > 1e-5"
-            out_eager = clf._postprocess(p_eager)
-            out_graph = clf.predict_rep(rep)
-            assert out_eager == out_graph, f"T1 output dict mismatch on rep {idx}: {out_eager} vs {out_graph}"
+            p_onnx = raw_onnx_probs(clf, rep)
+            out_direct = clf._postprocess(p_onnx)
+            out_api = clf.predict_rep(rep)
+            for k in ("knee_bent", "shallow"):
+                d = abs(out_direct["fault_probabilities"][k] - out_api["fault_probabilities"][k])
+                max_t1_diff = max(max_t1_diff, d)
+                assert d <= 1e-5, f"T1 failed on rep {idx}: diff {d} > 1e-5"
+            assert out_direct["faults"] == out_api["faults"], f"T1 faults mismatch on rep {idx}"
+            assert out_direct["predicted_clean"] == out_api["predicted_clean"], f"T1 clean mismatch on rep {idx}"
         except ValueError:
             pass
-    print(f"[PASS] T1 Eager vs Graph: max_prob_diff={max_t1_diff:.3e} (gate <= 1e-5)")
+    print(f"[PASS] T1 Direct ONNX vs predict_rep(): max_prob_diff={max_t1_diff:.3e} (gate <= 1e-5)")
 
     # ------------------------------------------------------------------
     # T2: Single vs Batch (including ValueError slot parity)
@@ -341,8 +332,8 @@ def main():
             max_t3_feat_diff = max(max_t3_feat_diff, fd_diff)
             assert fd_diff == 0.0, f"T3 feature drift {fd_diff} on rep {idx}"
         try:
-            p_d = raw_graph_probs(clf, rep)
-            p_c = raw_graph_probs(clf, compact_rep)
+            p_d = raw_onnx_probs(clf, rep)
+            p_c = raw_onnx_probs(clf, compact_rep)
             p_diff = float(np.max(np.abs(p_d - p_c)))
             max_t3_prob_diff = max(max_t3_prob_diff, p_diff)
             assert p_diff == 0.0, f"T3 prob drift {p_diff} on rep {idx}"
@@ -358,8 +349,8 @@ def main():
     for idx, rep in enumerate(all_reps):
         compact_7 = [to_compact_frame(f, round_decimals=LANDMARK_DECIMALS) for f in rep]
         try:
-            p_d = raw_graph_probs(clf, rep)
-            p_7 = raw_graph_probs(clf, compact_7)
+            p_d = raw_onnx_probs(clf, rep)
+            p_7 = raw_onnx_probs(clf, compact_7)
             diff = float(np.max(np.abs(p_d - p_7)))
             max_t4_prob_diff = max(max_t4_prob_diff, diff)
             assert diff <= 1e-4, f"T4 rounding prob diff {diff} > 1e-4 on rep {idx}"
@@ -404,10 +395,14 @@ def main():
     assert res_dict["recommended_score"] == res_compact["recommended_score"], (
         f"T5 recommended_score mismatch: {res_dict['recommended_score']} vs {res_compact['recommended_score']}"
     )
+    expected_duration = round(timestamps[-1] - timestamps[0], 1)
+    assert abs(res_dict["duration_seconds"] - expected_duration) <= 0.2, (
+        f"T5 duration_seconds mismatch: got {res_dict['duration_seconds']}, expected ~{expected_duration}"
+    )
     print(
         f"[PASS] T5 analyze_session Integration: reps={res_dict['total_reps']}, "
         f"classified={len(reps_d)}, recommended_score={res_dict['recommended_score']}, "
-        f"max_prob_diff={max_t5_diff:.3e}"
+        f"duration={res_dict['duration_seconds']}s, max_prob_diff={max_t5_diff:.3e}"
     )
     print("=== ALL EQUIVALENCE GATES (T0–T5) PASSED ===")
 

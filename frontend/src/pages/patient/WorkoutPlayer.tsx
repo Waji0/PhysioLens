@@ -13,7 +13,10 @@ import {
   Cpu,
   Info,
   Loader2,
+  Pause,
   Play,
+  SkipForward,
+  Timer,
   Video,
   Volume2,
   VolumeX,
@@ -28,12 +31,30 @@ import type { ReplayFrame } from "@/three/ExerciseReplay";
 
 const MemoCoach3D = memo(Coach3D);
 
-// Neural-Stride constants (kept identical)
+// Neural-Stride constants
 const RAISE_ANGLE_THRESHOLD = 45;
 const SHALLOW_RAISE_THRESHOLD = 25;
 const KNEE_STRAIGHT_THRESHOLD = 168;
+const SQUAT_DOWN_THRESHOLD = 105;
+const SQUAT_SHALLOW_START = 140;
+const SQUAT_UP_THRESHOLD = 155;
+const BACK_LEAN_THRESHOLD = 35;
+const CURL_PEAK_THRESHOLD = 60;
+const CURL_SHALLOW_START = 120;
+const CURL_EXTENDED_THRESHOLD = 145;
+const ELBOW_FLARE_RATIO = 0.22;
 const MIN_UP_FRAMES = 5;
+const DEFAULT_REST_SECONDS = 20;
 const DEDUP_VIDEO_FRAMES = import.meta.env.VITE_DEDUP_VIDEO_FRAMES !== "false";
+
+type ExerciseKind = "leg_raise" | "squat" | "bicep_curl";
+
+function resolveExerciseKind(name?: string): ExerciseKind {
+  const n = (name || "").toLowerCase();
+  if (n.includes("squat")) return "squat";
+  if (n.includes("bicep") || n.includes("curl")) return "bicep_curl";
+  return "leg_raise";
+}
 
 interface WorkoutPlayerProps {
   planItem: any;
@@ -80,6 +101,11 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
   });
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [visibility, setVisibility] = useState(1);
+  const [backAngle, setBackAngle] = useState(0);
+  const [poseStatus, setPoseStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [poseError, setPoseError] = useState<string | null>(null);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [readyMsg, setReadyMsg] = useState("Stand facing the camera with feet together");
   const [cue, setCue] = useState("");
@@ -90,20 +116,44 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
   const [analysis, setAnalysis] = useState<any>(null);
   const [isTargetReached, setIsTargetReached] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [currentSet, setCurrentSet] = useState(1);
+  const [currentSetReps, setCurrentSetReps] = useState(0);
+  const [restSecondsLeft, setRestSecondsLeft] = useState<number | null>(null);
 
+  const exerciseKind: ExerciseKind = resolveExerciseKind(planItem?.exercise?.name);
+  const defaultStanceMsg =
+    exerciseKind === "squat"
+      ? "Stand with feet shoulder-width apart, full body in frame"
+      : exerciseKind === "bicep_curl"
+        ? "Stand facing the camera with upper body & arms in frame"
+        : "Stand facing the camera with feet together";
   const targetReps = Math.max(1, Number(planItem?.target_reps) || 1);
+  const targetSets = Math.max(1, Number(planItem?.target_sets) || 1);
+  const totalTargetReps = targetReps * targetSets;
+  const raiseAngleThreshold =
+    typeof planItem?.target_angle_snapshot?.min === "number" &&
+    planItem.target_angle_snapshot.min >= 20 &&
+    planItem.target_angle_snapshot.min <= 85
+      ? planItem.target_angle_snapshot.min
+      : RAISE_ANGLE_THRESHOLD;
 
   const st = useRef({
     state: "UP",
     debCount: 0,
     repStarted: false,
     peak: 0,
+    minAngle: 180,
     upFrames: 0,
     kneeBentDuringRep: false,
+    formFaultDuringRep: false,
     smooth: 0,
     kneeSmooth: 180,
     side: "RIGHT" as "LEFT" | "RIGHT",
     reps: 0,
+    setReps: 0,
+    currentSet: 1,
     goodReps: 0,
     badReps: 0,
     leftReps: 0,
@@ -116,6 +166,9 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
   const timestampsBuf = useRef<number[]>([]);
   const currentRepFramesRef = useRef<CompactFrame[]>([]);
   const scoredQualitiesRef = useRef<number[]>([]);
+  const repPeaksRef = useRef<number[]>([]);
+  const sessionMinVisRef = useRef<number>(1.0);
+  const pendingPayloadRef = useRef<any>(null);
   const fpsFramesRef = useRef<number[]>([]);
   const replayFrames = useRef<ReplayFrame[]>([]);
   const replaySampleCountRef = useRef(0);
@@ -186,15 +239,31 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
   };
 
   const runningRef = useRef(false);
+  const pausedRef = useRef(false);
+  const restingRef = useRef(false);
   const targetCompletedRef = useRef(false);
   const trailingFramesRef = useRef(0);
   const stoppingRef = useRef(false);
   const autoStopTimerRef = useRef<number | null>(null);
+  const countdownTimerRef = useRef<number | null>(null);
+  const restTimerRef = useRef<number | null>(null);
 
   const clearAutoStopTimer = () => {
     if (autoStopTimerRef.current !== null) {
       window.clearTimeout(autoStopTimerRef.current);
       autoStopTimerRef.current = null;
+    }
+  };
+  const clearCountdownTimer = () => {
+    if (countdownTimerRef.current !== null) {
+      window.clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
+  };
+  const clearRestTimer = () => {
+    if (restTimerRef.current !== null) {
+      window.clearInterval(restTimerRef.current);
+      restTimerRef.current = null;
     }
   };
 
@@ -207,14 +276,24 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
 
   useEffect(() => {
     let mounted = true;
+    setPoseStatus("loading");
+    setPoseError(null);
     getPoseLandmarker()
       .then((landmarker) => {
         if (mounted) {
           poseRef.current = landmarker;
+          setPoseStatus("ready");
         }
       })
-      .catch(() => {
-        // Error surfaced if detection cannot start
+      .catch((err) => {
+        if (mounted) {
+          setPoseStatus("error");
+          setPoseError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load AI pose model. Check your internet connection and retry."
+          );
+        }
       });
     return () => {
       mounted = false;
@@ -225,6 +304,8 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
   useEffect(() => {
     return () => {
       clearAutoStopTimer();
+      clearCountdownTimer();
+      clearRestTimer();
       runningRef.current = false;
       if (rafRef.current) {
         cancelAnimationFrame(rafRef.current);
@@ -327,8 +408,128 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
     return ang;
   };
 
+  const triggerRestBetweenSets = (nextSetNum: number) => {
+    clearRestTimer();
+    restingRef.current = true;
+    let remaining = DEFAULT_REST_SECONDS;
+    setRestSecondsLeft(remaining);
+    speakVoice(`Set complete! Rest for ${DEFAULT_REST_SECONDS} seconds before set ${nextSetNum}.`, "rep");
+    restTimerRef.current = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        clearRestTimer();
+        restingRef.current = false;
+        setRestSecondsLeft(null);
+        st.current.currentSet = nextSetNum;
+        st.current.setReps = 0;
+        st.current.repStarted = false;
+        setCurrentSet(nextSetNum);
+        setCurrentSetReps(0);
+        speakVoice(`Starting set ${nextSetNum}`, "rep");
+      } else {
+        setRestSecondsLeft(remaining);
+      }
+    }, 1000);
+  };
+
+  const skipRest = () => {
+    if (!restingRef.current) return;
+    clearRestTimer();
+    restingRef.current = false;
+    setRestSecondsLeft(null);
+    const nextSetNum = Math.min(targetSets, st.current.currentSet + 1);
+    st.current.currentSet = nextSetNum;
+    st.current.setReps = 0;
+    st.current.repStarted = false;
+    setCurrentSet(nextSetNum);
+    setCurrentSetReps(0);
+    speakVoice(`Starting set ${nextSetNum}`, "rep");
+  };
+
+  const togglePause = () => {
+    if (!runningRef.current || restingRef.current || isAnalyzing) return;
+    const next = !pausedRef.current;
+    pausedRef.current = next;
+    setIsPaused(next);
+    speakVoice(next ? "Workout paused" : "Workout resumed", "rep");
+  };
+
+  const completeOneRep = (
+    isBad: boolean,
+    badReason: string,
+    badVoice: string,
+    goodCue: string,
+    goodVoice: string,
+    repPeakOrMinAngle: number,
+    completedSide: "LEFT" | "RIGHT" | null,
+    repFramesSnapshot: CompactFrame[]
+  ) => {
+    st.current.reps += 1;
+    st.current.setReps += 1;
+    const completedRepNumber = st.current.reps;
+    setReps(completedRepNumber);
+    setCurrentSetReps(st.current.setReps);
+    repPeaksRef.current.push(repPeakOrMinAngle);
+
+    if (completedSide === "LEFT") {
+      st.current.leftReps += 1;
+      setLeftReps(st.current.leftReps);
+    } else if (completedSide === "RIGHT") {
+      st.current.rightReps += 1;
+      setRightReps(st.current.rightReps);
+    }
+
+    if (exerciseKind === "leg_raise" && completedSide) {
+      scoreCompletedRep(completedRepNumber, repFramesSnapshot, completedSide);
+    }
+
+    const finishedCurrentSet = st.current.setReps >= targetReps;
+    const reachedFinalTarget = finishedCurrentSet && st.current.currentSet >= targetSets;
+
+    if (isBad) {
+      st.current.badReps += 1;
+      st.current.lastRepQuality = "bad";
+      setBadReps(st.current.badReps);
+      setLastRepQuality("bad");
+      if (!reachedFinalTarget && !finishedCurrentSet) {
+        setCueIfChanged(`Fault detected: ${badReason}`, "bad");
+        speakVoice(badVoice, "rep");
+      }
+    } else {
+      st.current.goodReps += 1;
+      st.current.lastRepQuality = "good";
+      setGoodReps(st.current.goodReps);
+      setLastRepQuality("good");
+      if (!reachedFinalTarget && !finishedCurrentSet) {
+        setCueIfChanged(goodCue, "good");
+        speakVoice(goodVoice, "rep");
+      }
+    }
+
+    st.current.repStarted = false;
+
+    if (reachedFinalTarget) {
+      targetCompletedRef.current = true;
+      trailingFramesRef.current = 0;
+      setIsTargetReached(true);
+      setCueIfChanged("Target reached! Analyzing session...", "good");
+      speakVoice("Target reached! Great job. Analyzing your session.", "rep");
+      clearAutoStopTimer();
+      autoStopTimerRef.current = window.setTimeout(() => {
+        autoStopTimerRef.current = null;
+        void handleStop();
+      }, 1500);
+    } else if (finishedCurrentSet) {
+      triggerRestBetweenSets(st.current.currentSet + 1);
+    }
+  };
+
   const processFrame = () => {
     if (!runningRef.current) return;
+    if (pausedRef.current || restingRef.current) {
+      rafRef.current = requestAnimationFrame(processFrame);
+      return;
+    }
 
     const video = webcamRef.current?.video;
     const canvas = canvasRef.current;
@@ -401,29 +602,276 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
 
         const ls = lm[11],
           rs = lm[12],
+          le = lm[13],
+          re = lm[14],
+          lw = lm[15],
+          rw = lm[16],
           lh = lm[23],
           rh = lm[24],
           lk = lm[25],
           rk = lm[26],
           la = lm[27],
           ra = lm[28];
-        const inFrame = [lh, rh, la, ra].every((p) => p.visibility >= 0.5 && p.y >= 0 && p.y <= 1);
-        const minVis = Math.min(lh.visibility, rh.visibility, la.visibility, ra.visibility);
+        const inFrame =
+          exerciseKind === "bicep_curl"
+            ? ([ls, le, lw].every((p) => p.visibility >= 0.5 && p.y >= 0 && p.y <= 1) ||
+               [rs, re, rw].every((p) => p.visibility >= 0.5 && p.y >= 0 && p.y <= 1))
+            : [lh, rh, la, ra].every((p) => p.visibility >= 0.5 && p.y >= 0 && p.y <= 1);
+        const minVis =
+          exerciseKind === "bicep_curl"
+            ? Math.max(
+                Math.min(ls.visibility, le.visibility, lw.visibility),
+                Math.min(rs.visibility, re.visibility, rw.visibility)
+              )
+            : Math.min(lh.visibility, rh.visibility, la.visibility, ra.visibility);
+        sessionMinVisRef.current = Math.min(sessionMinVisRef.current, minVis);
+        // Compute trunk lean angle from vertical (shoulders midpoint -> hips midpoint)
+        const midShoulderX = (ls.x + rs.x) / 2;
+        const midShoulderY = (ls.y + rs.y) / 2;
+        const midHipX = (lh.x + rh.x) / 2;
+        const midHipY = (lh.y + rh.y) / 2;
+        const trunkDx = midShoulderX - midHipX;
+        const trunkDy = midHipY - midShoulderY;
+        const trunkLeanDeg =
+          trunkDy > 1e-6 ? Math.abs((Math.atan2(Math.abs(trunkDx), trunkDy) * 180) / Math.PI) : 0;
         if (shouldSyncHud) {
           setVisibility(minVis);
+          setBackAngle(Math.round(trunkLeanDeg));
         }
 
-        const upright = Math.abs(ls.y - rs.y) < 0.06 && Math.abs(lh.y - rh.y) < 0.06;
+        const upright =
+          exerciseKind === "bicep_curl"
+            ? true
+            : Math.abs(ls.y - rs.y) < 0.08 && Math.abs(lh.y - rh.y) < 0.08;
         setReadyIfChanged(inFrame && upright);
         if (!inFrame) {
-          setReadyMsgIfChanged("Step back — get your FULL body in frame");
+          setReadyMsgIfChanged(
+            exerciseKind === "bicep_curl"
+              ? "Keep your upper body and arms visible in frame"
+              : "Step back — get your FULL body in frame"
+          );
           setExerciseStateIfChanged("INVALID");
           setActiveSideIfChanged(null);
         } else if (!upright) {
           setReadyMsgIfChanged("Stand upright, facing the camera");
         }
 
-        if (inFrame) {
+        if (inFrame && exerciseKind === "squat") {
+          const w = video.videoWidth || 640;
+          const h = video.videoHeight || 480;
+          const lKnee = kneeAngle(lh, lk, la, w, h);
+          const rKnee = kneeAngle(rh, rk, ra, w, h);
+          const avgKnee = (lKnee + rKnee) / 2;
+          st.current.smooth = st.current.smooth === 0 ? avgKnee : st.current.smooth * 0.6 + avgKnee * 0.4;
+          const smooth = st.current.smooth;
+          if (shouldSyncHud) {
+            setLeftAngle(Math.round(lKnee));
+            setRightAngle(Math.round(rKnee));
+            setAvgAngle(Math.round(smooth));
+          }
+          setActiveSideIfChanged(null);
+
+          const raw =
+            smooth <= SQUAT_DOWN_THRESHOLD
+              ? "DOWN"
+              : smooth < SQUAT_UP_THRESHOLD
+                ? "MID"
+                : "UP";
+          if (raw === st.current.state) st.current.debCount = 0;
+          else if (++st.current.debCount >= 3) {
+            st.current.state = raw;
+            st.current.debCount = 0;
+          }
+          setExerciseStateIfChanged(st.current.state as "UP" | "MID" | "DOWN");
+
+          const frameIssues: string[] = [];
+          if (!targetCompletedRef.current) {
+            if (!st.current.repStarted && (st.current.state === "MID" || st.current.state === "DOWN")) {
+              st.current.repStarted = true;
+              st.current.minAngle = smooth;
+              st.current.formFaultDuringRep = false;
+              st.current.kneeBentDuringRep = false;
+            }
+            if (st.current.repStarted) {
+              st.current.minAngle = Math.min(st.current.minAngle, smooth);
+              if (trunkLeanDeg > BACK_LEAN_THRESHOLD) {
+                st.current.formFaultDuringRep = true;
+                st.current.kneeBentDuringRep = true;
+                frameIssues.push("BACK_LEAN");
+                setCueIfChanged("Keep your chest up", "bad");
+                speakVoice("Keep your chest up", "posture");
+              } else if (smooth <= SQUAT_DOWN_THRESHOLD) {
+                setCueIfChanged("Good depth — stand back up", "good");
+              } else {
+                setCueIfChanged("Squat deeper", "neutral");
+              }
+            }
+            if (st.current.state === "UP") {
+              st.current.upFrames += 1;
+              if (st.current.repStarted && st.current.upFrames >= MIN_UP_FRAMES) {
+                if (st.current.minAngle <= SQUAT_SHALLOW_START) {
+                  const isShallow = st.current.minAngle > SQUAT_DOWN_THRESHOLD;
+                  const isLean = st.current.formFaultDuringRep;
+                  const isBad = isShallow || isLean;
+                  const reason =
+                    isLean && isShallow
+                      ? "Back lean & shallow squat"
+                      : isLean
+                        ? "Keep your chest up"
+                        : "Squat deeper";
+                  completeOneRep(
+                    isBad,
+                    reason,
+                    `Rep counted, ${reason.toLowerCase()}`,
+                    `Clean squat (Depth: ${Math.round(st.current.minAngle)}°)`,
+                    "Good squat",
+                    st.current.minAngle,
+                    null,
+                    []
+                  );
+                } else {
+                  st.current.repStarted = false;
+                }
+              }
+            } else {
+              st.current.upFrames = 0;
+            }
+          }
+
+          const t = (performance.now() - startTs.current) / 1000;
+          if (!targetCompletedRef.current) {
+            if (replaySampleCountRef.current++ % 2 === 0) {
+              replayFrames.current.push({ abduction: smooth, issues: frameIssues, timestamp: t });
+            }
+            if (landmarksBuf.current.length < 5980) {
+              landmarksBuf.current.push(encodeFrame(lm));
+              timestampsBuf.current.push(t);
+            }
+          } else if (trailingFramesRef.current < 15 && landmarksBuf.current.length < 6000) {
+            trailingFramesRef.current += 1;
+            landmarksBuf.current.push(encodeFrame(lm));
+            timestampsBuf.current.push(t);
+          }
+        } else if (inFrame && exerciseKind === "bicep_curl") {
+          const w = video.videoWidth || 640;
+          const h = video.videoHeight || 480;
+          const lElbow = kneeAngle(ls, le, lw, w, h);
+          const rElbow = kneeAngle(rs, re, rw, w, h);
+          const detectedSide: "LEFT" | "RIGHT" | null =
+            Math.abs(lElbow - rElbow) < 10 ? null : lElbow < rElbow ? "LEFT" : "RIGHT";
+          setActiveSideIfChanged(detectedSide);
+          if (detectedSide) st.current.side = detectedSide;
+
+          const activeAng =
+            detectedSide === "LEFT"
+              ? lElbow
+              : detectedSide === "RIGHT"
+                ? rElbow
+                : (lElbow + rElbow) / 2;
+          st.current.smooth = st.current.smooth === 0 ? activeAng : st.current.smooth * 0.6 + activeAng * 0.4;
+          const smooth = st.current.smooth;
+          if (shouldSyncHud) {
+            setLeftAngle(Math.round(lElbow));
+            setRightAngle(Math.round(rElbow));
+            setAvgAngle(Math.round(smooth));
+          }
+
+          const elbowFlared =
+            detectedSide === "LEFT"
+              ? Math.abs(le.x - ls.x) > ELBOW_FLARE_RATIO
+              : detectedSide === "RIGHT"
+                ? Math.abs(re.x - rs.x) > ELBOW_FLARE_RATIO
+                : Math.abs(le.x - ls.x) > ELBOW_FLARE_RATIO || Math.abs(re.x - rs.x) > ELBOW_FLARE_RATIO;
+
+          const raw =
+            smooth <= CURL_PEAK_THRESHOLD
+              ? "DOWN"
+              : smooth < CURL_EXTENDED_THRESHOLD
+                ? "MID"
+                : "UP";
+          if (raw === st.current.state) st.current.debCount = 0;
+          else if (++st.current.debCount >= 3) {
+            st.current.state = raw;
+            st.current.debCount = 0;
+          }
+          setExerciseStateIfChanged(st.current.state as "UP" | "MID" | "DOWN");
+
+          if (!targetCompletedRef.current) {
+            if (!st.current.repStarted && (st.current.state === "MID" || st.current.state === "DOWN")) {
+              st.current.repStarted = true;
+              st.current.minAngle = smooth;
+              st.current.formFaultDuringRep = false;
+              st.current.kneeBentDuringRep = false;
+              st.current.repLeftFrames = 0;
+              st.current.repRightFrames = 0;
+            }
+            if (st.current.repStarted) {
+              st.current.minAngle = Math.min(st.current.minAngle, smooth);
+              if (detectedSide === "LEFT") st.current.repLeftFrames += 1;
+              else if (detectedSide === "RIGHT") st.current.repRightFrames += 1;
+              if (elbowFlared) {
+                st.current.formFaultDuringRep = true;
+                st.current.kneeBentDuringRep = true;
+                setCueIfChanged("Keep your elbow tucked", "bad");
+                speakVoice("Keep your elbow tucked", "posture");
+              } else if (smooth <= CURL_PEAK_THRESHOLD) {
+                setCueIfChanged("Good curl — lower slowly", "good");
+              } else {
+                setCueIfChanged("Curl higher toward shoulder", "neutral");
+              }
+            }
+            if (st.current.state === "UP") {
+              st.current.upFrames += 1;
+              if (st.current.repStarted && st.current.upFrames >= MIN_UP_FRAMES) {
+                if (st.current.minAngle <= CURL_SHALLOW_START) {
+                  const isShallow = st.current.minAngle > CURL_PEAK_THRESHOLD;
+                  const isFlare = st.current.formFaultDuringRep;
+                  const isBad = isShallow || isFlare;
+                  const reason =
+                    isFlare && isShallow
+                      ? "Elbow flare & shallow curl"
+                      : isFlare
+                        ? "Keep your elbow tucked"
+                        : "Curl higher";
+                  const completedSide: "LEFT" | "RIGHT" =
+                    st.current.repLeftFrames >= st.current.repRightFrames ? "LEFT" : "RIGHT";
+                  st.current.repLeftFrames = 0;
+                  st.current.repRightFrames = 0;
+                  completeOneRep(
+                    isBad,
+                    reason,
+                    `Rep counted, ${reason.toLowerCase()}`,
+                    `Clean curl (Peak: ${Math.round(st.current.minAngle)}°)`,
+                    "Good bicep curl",
+                    st.current.minAngle,
+                    completedSide,
+                    []
+                  );
+                } else {
+                  st.current.repStarted = false;
+                }
+              }
+            } else {
+              st.current.upFrames = 0;
+            }
+          }
+
+          const t = (performance.now() - startTs.current) / 1000;
+          if (!targetCompletedRef.current) {
+            if (replaySampleCountRef.current++ % 2 === 0) {
+              const curlIssues: string[] = elbowFlared ? ["ELBOW_FLARE"] : [];
+              replayFrames.current.push({ abduction: smooth, issues: curlIssues, timestamp: t });
+            }
+            if (landmarksBuf.current.length < 5980) {
+              landmarksBuf.current.push(encodeFrame(lm));
+              timestampsBuf.current.push(t);
+            }
+          } else if (trailingFramesRef.current < 15 && landmarksBuf.current.length < 6000) {
+            trailingFramesRef.current += 1;
+            landmarksBuf.current.push(encodeFrame(lm));
+            timestampsBuf.current.push(t);
+          }
+        } else if (inFrame) {
           const leftAbd = abduction(lh, la);
           const rightAbd = abduction(rh, ra);
           if (shouldSyncHud) {
@@ -462,7 +910,7 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
             kneeStraight = st.current.kneeSmooth >= KNEE_STRAIGHT_THRESHOLD;
           }
 
-          const raw = smooth >= RAISE_ANGLE_THRESHOLD ? "DOWN" : smooth >= 15 ? "MID" : "UP";
+          const raw = smooth >= raiseAngleThreshold ? "DOWN" : smooth >= 15 ? "MID" : "UP";
           if (raw === st.current.state) {
             st.current.debCount = 0;
           } else {
@@ -483,7 +931,7 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
                 setCueIfChanged("Keep your knee straight", "bad");
                 speakVoice("Straighten your knee", "posture");
               }
-            } else if (st.current.repStarted && st.current.peak < RAISE_ANGLE_THRESHOLD) {
+            } else if (st.current.repStarted && st.current.peak < raiseAngleThreshold) {
               frameIssues.push("SHALLOW");
               if (!st.current.kneeBentDuringRep) {
                 setCueIfChanged("Raise your leg higher", "neutral");
@@ -491,7 +939,7 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
             } else if (
               st.current.repStarted &&
               !st.current.kneeBentDuringRep &&
-              smooth >= RAISE_ANGLE_THRESHOLD
+              smooth >= raiseAngleThreshold
             ) {
               setCueIfChanged("Good height — lower slowly", "good");
             } else if (!st.current.repStarted && !st.current.lastRepQuality) {
@@ -525,78 +973,39 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
                 st.current.upFrames >= MIN_UP_FRAMES &&
                 st.current.peak >= SHALLOW_RAISE_THRESHOLD
               ) {
-                st.current.reps += 1;
-                const completedRepNumber = st.current.reps;
-                setReps(completedRepNumber);
-
                 const completedSide: "LEFT" | "RIGHT" =
                   st.current.repLeftFrames >= st.current.repRightFrames ? "LEFT" : "RIGHT";
-                if (completedSide === "LEFT") {
-                  st.current.leftReps += 1;
-                  setLeftReps(st.current.leftReps);
-                } else {
-                  st.current.rightReps += 1;
-                  setRightReps(st.current.rightReps);
-                }
-
                 const repFramesSnapshot = [...currentRepFramesRef.current];
                 currentRepFramesRef.current = [];
                 st.current.repLeftFrames = 0;
                 st.current.repRightFrames = 0;
-                scoreCompletedRep(completedRepNumber, repFramesSnapshot, completedSide);
 
                 const isKneeBent = st.current.kneeBentDuringRep;
-                const isShallow = st.current.peak < RAISE_ANGLE_THRESHOLD;
+                const isShallow = st.current.peak < raiseAngleThreshold;
                 const isBad = isKneeBent || isShallow;
-                const reachedTarget = completedRepNumber >= targetReps;
+                const reason =
+                  isKneeBent && isShallow
+                    ? "Knee bent & shallow raise"
+                    : isKneeBent
+                      ? "Keep your knee straight"
+                      : `Raise leg higher (reach ${raiseAngleThreshold} deg)`;
+                const badVoice =
+                  isKneeBent && isShallow
+                    ? "Rep counted, straighten your knee and raise higher"
+                    : isKneeBent
+                      ? "Rep counted, straighten your knee"
+                      : "Rep counted, raise your leg higher";
 
-                if (isBad) {
-                  st.current.badReps += 1;
-                  st.current.lastRepQuality = "bad";
-                  setBadReps(st.current.badReps);
-                  setLastRepQuality("bad");
-                  if (!reachedTarget) {
-                    const reason =
-                      isKneeBent && isShallow
-                        ? "Knee bent & shallow raise"
-                        : isKneeBent
-                          ? "Keep your knee straight"
-                          : "Raise leg higher (reach 45 deg)";
-                    setCueIfChanged(`Fault detected: ${reason}`, "bad");
-
-                    if (isKneeBent && isShallow) {
-                      speakVoice("Rep counted, straighten your knee and raise higher", "rep");
-                    } else if (isKneeBent) {
-                      speakVoice("Rep counted, straighten your knee", "rep");
-                    } else {
-                      speakVoice("Rep counted, raise your leg higher", "rep");
-                    }
-                  }
-                } else {
-                  st.current.goodReps += 1;
-                  st.current.lastRepQuality = "good";
-                  setGoodReps(st.current.goodReps);
-                  setLastRepQuality("good");
-                  if (!reachedTarget) {
-                    setCueIfChanged(`Clean rep (Peak: ${Math.round(st.current.peak)}°)`, "good");
-                    speakVoice("Good leg raise", "rep");
-                  }
-                }
-
-                st.current.repStarted = false;
-
-                if (reachedTarget) {
-                  targetCompletedRef.current = true;
-                  trailingFramesRef.current = 0;
-                  setIsTargetReached(true);
-                  setCueIfChanged("Target reached! Analyzing session...", "good");
-                  speakVoice("Target reached! Great job. Analyzing your session.", "rep");
-                  clearAutoStopTimer();
-                  autoStopTimerRef.current = window.setTimeout(() => {
-                    autoStopTimerRef.current = null;
-                    void handleStop();
-                  }, 1500);
-                }
+                completeOneRep(
+                  isBad,
+                  reason,
+                  badVoice,
+                  `Clean rep (Peak: ${Math.round(st.current.peak)}°)`,
+                  "Good leg raise",
+                  st.current.peak,
+                  completedSide,
+                  repFramesSnapshot
+                );
               } else if (
                 st.current.repStarted &&
                 st.current.upFrames >= MIN_UP_FRAMES &&
@@ -619,11 +1028,11 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
             if (replaySampleCountRef.current++ % 2 === 0) {
               replayFrames.current.push({ abduction: smooth, issues: frameIssues, timestamp: t });
             }
-            if (landmarksBuf.current.length < 3000) {
+            if (landmarksBuf.current.length < 5980) {
               landmarksBuf.current.push(encodeFrame(lm));
               timestampsBuf.current.push(t);
             }
-          } else if (trailingFramesRef.current < 15 && landmarksBuf.current.length < 3000) {
+          } else if (trailingFramesRef.current < 15 && landmarksBuf.current.length < 6000) {
             // Capture a short tail of UP frames so the backend's 7-frame smoother registers the final rep cleanly.
             trailingFramesRef.current += 1;
             landmarksBuf.current.push(encodeFrame(lm));
@@ -636,23 +1045,33 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
     if (runningRef.current) rafRef.current = requestAnimationFrame(processFrame);
   };
 
-  const handleStart = () => {
+  const beginTrackingNow = () => {
     clearAutoStopTimer();
+    clearCountdownTimer();
+    clearRestTimer();
+    setSubmitError(null);
+    pendingPayloadRef.current = null;
     targetCompletedRef.current = false;
     trailingFramesRef.current = 0;
     stoppingRef.current = false;
+    pausedRef.current = false;
+    restingRef.current = false;
     runningRef.current = true;
     st.current = {
       state: "UP",
       debCount: 0,
       repStarted: false,
       peak: 0,
+      minAngle: 180,
       upFrames: 0,
       kneeBentDuringRep: false,
+      formFaultDuringRep: false,
       smooth: 0,
       kneeSmooth: 180,
       side: "RIGHT",
       reps: 0,
+      setReps: 0,
+      currentSet: 1,
       goodReps: 0,
       badReps: 0,
       leftReps: 0,
@@ -665,6 +1084,8 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
     timestampsBuf.current = [];
     currentRepFramesRef.current = [];
     scoredQualitiesRef.current = [];
+    repPeaksRef.current = [];
+    sessionMinVisRef.current = 1.0;
     fpsFramesRef.current = [];
     replayFrames.current = [];
     replaySampleCountRef.current = 0;
@@ -681,6 +1102,10 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
       cueType: "neutral",
     };
     setReps(0);
+    setCurrentSetReps(0);
+    setCurrentSet(1);
+    setRestSecondsLeft(null);
+    setIsPaused(false);
     setGoodReps(0);
     setBadReps(0);
     setLeftReps(0);
@@ -688,6 +1113,7 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
     setLeftAngle(0);
     setRightAngle(0);
     setAvgAngle(0);
+    setBackAngle(0);
     setExerciseState("UP");
     setActiveSide(null);
     setFps(0);
@@ -695,7 +1121,7 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
       lastRep: null,
       sessionAvgQuality: null,
       scoredCount: 0,
-      available: true,
+      available: exerciseKind === "leg_raise",
     });
     setLastRepQuality(null);
     setCue("");
@@ -707,13 +1133,76 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
     rafRef.current = requestAnimationFrame(processFrame);
   };
 
+  const handleStart = () => {
+    if (cameraError) {
+      toast.error(cameraError);
+      return;
+    }
+    if (!poseRef.current) {
+      toast.error(
+        poseStatus === "error"
+          ? poseError || "AI pose model failed to load."
+          : "AI pose model is still loading. Please wait a moment."
+      );
+      return;
+    }
+    if (countdown !== null) return;
+    // 3-2-1 pre-workout calibration countdown so patient can step into frame
+    let count = 3;
+    setCountdown(count);
+    speakVoice("Get ready. 3", "rep");
+    countdownTimerRef.current = window.setInterval(() => {
+      count -= 1;
+      if (count <= 0) {
+        clearCountdownTimer();
+        setCountdown(null);
+        beginTrackingNow();
+      } else {
+        setCountdown(count);
+        speakVoice(String(count), "rep");
+      }
+    }, 1000);
+  };
+
+  const submitAnalysisPayload = async (payload: any) => {
+    setSubmitError(null);
+    setIsAnalyzing(true);
+    try {
+      const res = await api.post("/sessions/analyze", payload);
+      pendingPayloadRef.current = null;
+      setAnalysis(res.data);
+      setShowResults(true);
+      toast.success(
+        `Session analyzed. Form accuracy: ${res.data.analysis?.clean_percentage ?? res.data.daily_score}%`
+      );
+    } catch (err: any) {
+      const detail = err.response?.data?.detail;
+      const msg =
+        typeof detail === "string"
+          ? detail
+          : Array.isArray(detail)
+            ? detail.map((d: any) => d.msg || String(d)).join("; ")
+            : "Network or server error while analyzing session. You can retry without losing your workout.";
+      setSubmitError(msg);
+      toast.error(msg);
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
   const handleStop = async () => {
     if (stoppingRef.current) return;
     stoppingRef.current = true;
     clearAutoStopTimer();
+    clearCountdownTimer();
+    clearRestTimer();
+    restingRef.current = false;
+    pausedRef.current = false;
+    setCountdown(null);
+    setRestSecondsLeft(null);
+    setIsPaused(false);
     runningRef.current = false;
     setIsRunning(false);
-    setIsAnalyzing(true);
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -724,30 +1213,26 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
       window.speechSynthesis.cancel();
     }
 
+    const peaks = repPeaksRef.current;
+    const meanPeak =
+      peaks.length > 0
+        ? peaks.reduce((sum, v) => sum + v, 0) / peaks.length
+        : st.current.peak;
+    const clampedVis = Math.max(0, Math.min(1, Math.round(sessionMinVisRef.current * 100) / 100));
+
     const payload = {
       exercise_id: planItem.exercise_id,
       plan_item_id: planItem.id,
       reps_completed: st.current.reps,
-      target_reps: planItem.target_reps,
-      avg_joint_angle: Math.round(st.current.peak * 10) / 10,
-      min_landmark_visibility: 1.0,
+      target_reps: totalTargetReps,
+      avg_joint_angle: Math.round(meanPeak * 10) / 10,
+      min_landmark_visibility: clampedVis,
       landmarks_list: landmarksBuf.current,
       timestamps: timestampsBuf.current,
     };
 
-    try {
-      const res = await api.post("/sessions/analyze", payload);
-      setAnalysis(res.data);
-      setShowResults(true);
-      toast.success(
-        `Session analyzed. Form accuracy: ${res.data.analysis?.clean_percentage ?? res.data.daily_score}%`
-      );
-    } catch (err: any) {
-      toast.error(err.response?.data?.detail || "Analysis failed");
-      onComplete();
-    } finally {
-      setIsAnalyzing(false);
-    }
+    pendingPayloadRef.current = payload;
+    await submitAnalysisPayload(payload);
   };
 
   const handleCancel = () => {
@@ -773,6 +1258,7 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
       <ExerciseReplay
         frames={replayFrames.current}
         side={st.current.side}
+        exerciseType={exerciseKind}
         onClose={() => {
           setShowReplay(false);
           onComplete();
@@ -1010,7 +1496,7 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
             </span>
           </div>
           <div className="flex-1 min-h-0">
-            <MemoCoach3D mode="demo" />
+            <MemoCoach3D mode="demo" exerciseType={exerciseKind} />
           </div>
         </div>
 
@@ -1064,6 +1550,16 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
               ref={webcamRef}
               audio={false}
               mirrored={true}
+              onUserMedia={() => setCameraError(null)}
+              onUserMediaError={(err) => {
+                const msg =
+                  typeof err === "string"
+                    ? err
+                    : err?.name === "NotAllowedError"
+                      ? "Camera permission denied. Please allow camera access in your browser settings."
+                      : "Unable to access camera. Ensure a webcam is connected and not in use by another app.";
+                setCameraError(msg);
+              }}
               className="absolute inset-0 w-full h-full object-cover opacity-100 pointer-events-none"
               videoConstraints={{
                 facingMode: "user",
@@ -1078,25 +1574,76 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
               style={{ transform: "scaleX(-1)" }}
             />
 
+            {/* Top-Left: Set Badge (when multi-set) */}
+            {targetSets > 1 && (
+              <div className="absolute top-3 left-3 z-10 bg-black/75 text-cyan-300 px-2.5 py-1 rounded-lg text-xs font-mono font-bold border border-white/15 backdrop-blur-md">
+                Set {currentSet}/{targetSets} ({currentSetReps}/{targetReps})
+              </div>
+            )}
+
             {/* Top-Center: Front-view / Ready / Target Reached Guidance */}
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 pointer-events-none">
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 pointer-events-none max-w-[52%]">
               {isTargetReached && !isAnalyzing ? (
-                <div className="px-4 py-1.5 rounded-full text-xs font-semibold backdrop-blur-md border shadow-md whitespace-nowrap inline-flex items-center gap-1.5 bg-emerald-600/95 text-white border-emerald-300">
+                <div className="px-3.5 py-1.5 rounded-full text-xs font-semibold backdrop-blur-md border shadow-md truncate inline-flex items-center gap-1.5 bg-emerald-600/95 text-white border-emerald-300 max-w-full">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  Target reached ({reps} / {targetReps}) — Finishing &amp; analyzing...
+                  <span className="truncate">
+                    Target reached ({reps} / {totalTargetReps}) — Analyzing...
+                  </span>
                 </div>
               ) : (
                 <div
-                  className={`px-3.5 py-1 rounded-full text-xs font-semibold backdrop-blur-md border shadow-md whitespace-nowrap inline-flex items-center gap-1.5 ${!ready
+                  className={`px-3 py-1 rounded-full text-xs font-semibold backdrop-blur-md border shadow-md inline-flex items-center gap-1.5 max-w-full ${!ready
                       ? "bg-yellow-500/90 text-black border-yellow-300"
                       : "bg-black/70 text-gray-200 border-white/15"
                     }`}
                 >
                   {!ready && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
-                  {!ready ? readyMsg : "Front view: face the camera with feet together"}
+                  <span className="truncate">{!ready ? readyMsg : defaultStanceMsg}</span>
                 </div>
               )}
             </div>
+
+            {/* Camera / Pose Model Error Overlay */}
+            {(cameraError || poseStatus === "error") && !isAnalyzing && !submitError && (
+              <div className="absolute inset-0 z-20 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center gap-3 text-white p-6 text-center">
+                <AlertTriangle className="w-10 h-10 text-amber-400" />
+                <div className="max-w-md space-y-1">
+                  <p className="text-base font-semibold">
+                    {cameraError ? "Camera Unavailable" : "AI Pose Model Failed to Load"}
+                  </p>
+                  <p className="text-xs text-gray-300">{cameraError || poseError}</p>
+                </div>
+                <Button variant="outline" onClick={handleCancel}>
+                  Return to Dashboard
+                </Button>
+              </div>
+            )}
+
+            {/* Analysis Submit Failure & Retry Overlay */}
+            {submitError && !isAnalyzing && (
+              <div className="absolute inset-0 z-20 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center gap-3 text-white p-6 text-center">
+                <XCircle className="w-10 h-10 text-red-400" />
+                <div className="max-w-md space-y-1">
+                  <p className="text-base font-semibold">Could Not Save &amp; Analyze Session</p>
+                  <p className="text-xs text-gray-300">{submitError}</p>
+                </div>
+                <div className="flex items-center gap-3 mt-1">
+                  <Button
+                    onClick={() => {
+                      if (pendingPayloadRef.current) {
+                        void submitAnalysisPayload(pendingPayloadRef.current);
+                      }
+                    }}
+                    className="!bg-emerald-600 !text-white hover:!bg-emerald-700"
+                  >
+                    Retry Analysis
+                  </Button>
+                  <Button variant="outline" onClick={onComplete}>
+                    Discard &amp; Exit
+                  </Button>
+                </div>
+              </div>
+            )}
 
             {/* Analyzing Overlay */}
             {isAnalyzing && (
@@ -1111,29 +1658,102 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
               </div>
             )}
 
+            {/* 3-2-1 Calibration Countdown Overlay */}
+            {countdown !== null && (
+              <div className="absolute inset-0 z-20 bg-black/65 backdrop-blur-sm flex flex-col items-center justify-center gap-2 text-white p-6 text-center">
+                <p className="text-xs uppercase tracking-widest text-emerald-300 font-semibold">
+                  Step Back Into Frame
+                </p>
+                <div className="text-7xl font-black text-white drop-shadow-lg tabular-nums">
+                  {countdown}
+                </div>
+                <p className="text-xs text-gray-300">
+                  {exerciseKind === "bicep_curl"
+                    ? "Keep your upper body and arms clearly visible"
+                    : "Ensure your full body from shoulders to ankles is visible"}
+                </p>
+              </div>
+            )}
+
+            {/* Between-Sets Rest Timer Overlay */}
+            {restSecondsLeft !== null && !isAnalyzing && (
+              <div className="absolute inset-0 z-20 bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center gap-3 text-white p-6 text-center">
+                <Timer className="w-9 h-9 text-cyan-400" />
+                <div>
+                  <p className="text-xs uppercase tracking-widest text-cyan-300 font-semibold">
+                    Set {currentSet} of {targetSets} Complete — Rest
+                  </p>
+                  <div className="text-6xl font-black text-white mt-1 tabular-nums">
+                    {restSecondsLeft}s
+                  </div>
+                  <p className="text-xs text-gray-300 mt-1">
+                    Next up: Set {Math.min(targetSets, currentSet + 1)} of {targetSets} ({targetReps} reps)
+                  </p>
+                </div>
+                <Button
+                  onClick={skipRest}
+                  className="!bg-cyan-600 !text-white hover:!bg-cyan-700 gap-1.5 mt-1"
+                >
+                  <SkipForward className="w-4 h-4" /> Skip Rest &amp; Start Set {Math.min(targetSets, currentSet + 1)}
+                </Button>
+              </div>
+            )}
+
+            {/* Paused Overlay */}
+            {isPaused && isRunning && restSecondsLeft === null && !isAnalyzing && (
+              <div className="absolute inset-0 z-20 bg-black/65 backdrop-blur-sm flex flex-col items-center justify-center gap-3 text-white p-6 text-center">
+                <Pause className="w-10 h-10 text-amber-400" />
+                <p className="text-lg font-semibold">Workout Paused</p>
+                <Button
+                  onClick={togglePause}
+                  className="!bg-emerald-600 !text-white hover:!bg-emerald-700 gap-1.5"
+                >
+                  <Play className="w-4 h-4" /> Resume
+                </Button>
+              </div>
+            )}
+
             {/* Top-Right: FPS Badge */}
             <div className="absolute top-3 right-3 z-10 bg-black/75 text-emerald-300 px-2.5 py-1 rounded-lg text-xs font-mono font-bold border border-white/15 backdrop-blur-md">
               FPS: {fps}
             </div>
 
             {/* Bottom-Right Controls */}
-            <div className="absolute bottom-4 right-4 z-10">
+            <div className="absolute bottom-4 right-4 z-10 flex items-center gap-2">
               {!isRunning && !isAnalyzing ? (
                 <Button
                   onClick={handleStart}
-                  className="!bg-green-600 !text-white hover:!bg-green-700 shadow-lg"
+                  disabled={poseStatus !== "ready" || Boolean(cameraError) || countdown !== null}
+                  className="!bg-green-600 !text-white hover:!bg-green-700 shadow-lg gap-1.5"
                 >
-                  Start Exercise
+                  {poseStatus === "loading" && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {poseStatus === "loading"
+                    ? "Loading AI Model..."
+                    : countdown !== null
+                      ? `Starting in ${countdown}...`
+                      : "Start Exercise"}
                 </Button>
               ) : (
-                <Button
-                  onClick={handleStop}
-                  disabled={isAnalyzing}
-                  className="!bg-red-600 !text-white hover:!bg-red-700 shadow-lg gap-1.5"
-                >
-                  {isAnalyzing && <Loader2 className="w-4 h-4 animate-spin" />}
-                  {isAnalyzing ? "Analyzing..." : "Finish & Analyze"}
-                </Button>
+                <>
+                  {!isAnalyzing && restSecondsLeft === null && (
+                    <Button
+                      onClick={togglePause}
+                      variant="outline"
+                      className="!bg-gray-900/90 !text-white !border-gray-600 hover:!bg-gray-800 shadow-lg gap-1.5"
+                    >
+                      {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                      {isPaused ? "Resume" : "Pause"}
+                    </Button>
+                  )}
+                  <Button
+                    onClick={handleStop}
+                    disabled={isAnalyzing}
+                    className="!bg-red-600 !text-white hover:!bg-red-700 shadow-lg gap-1.5"
+                  >
+                    {isAnalyzing && <Loader2 className="w-4 h-4 animate-spin" />}
+                    {isAnalyzing ? "Analyzing..." : "Finish & Analyze"}
+                  </Button>
+                </>
               )}
             </div>
           </div>
@@ -1238,7 +1858,7 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
 
               <div className="flex items-center justify-between text-[11px] text-gray-400 pt-0.5">
                 <span>
-                  Back Angle: <b className="text-gray-200">0°</b>
+                  Back Angle: <b className="text-gray-200">{backAngle}°</b>
                 </span>
                 <span>
                   Visibility:{" "}
@@ -1380,7 +2000,9 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
                   </div>
                 ) : (
                   <div className="bg-gray-950/60 border border-gray-800 rounded-lg p-2.5 text-xs text-gray-400">
-                    Complete a rep for live CNN-LSTM quality evaluation.
+                    {exerciseKind === "leg_raise"
+                      ? "Complete a rep for live CNN-LSTM quality evaluation."
+                      : "Biomechanical rule-engine tracking active (CNN-LSTM model is Side Leg Raise only)."}
                   </div>
                 )}
               </div>

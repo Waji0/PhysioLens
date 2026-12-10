@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.api.deps import (
     UserSnapshot,
+    get_current_user,
     get_current_patient,
     get_current_patient_snapshot,
     get_current_physio,
@@ -21,10 +22,21 @@ from app.services import coach as coach_service
 from app.services.session import submit_session_with_analysis
 from app.services.neural_stride_analyzer import get_legraise_classifier
 from typing import Annotated, Dict, Optional, Union
-from pydantic import BaseModel, Field, UUID4
+from pydantic import BaseModel, Field, UUID4, field_validator, model_validator
 
 CompactFrame = List[Annotated[List[float], Field(min_length=4, max_length=4)]]
 LandmarkFrames = Union[List[CompactFrame], List[List[Dict[str, float]]]]
+EXPECTED_LANDMARKS_PER_FRAME = 33
+MAX_SESSION_FRAMES = 6000
+
+
+def _validate_frames_shape(frames: LandmarkFrames) -> LandmarkFrames:
+    for idx, frame in enumerate(frames):
+        if len(frame) != EXPECTED_LANDMARKS_PER_FRAME:
+            raise ValueError(
+                f"Frame {idx} must contain exactly {EXPECTED_LANDMARKS_PER_FRAME} landmarks (got {len(frame)})"
+            )
+    return frames
 
 
 router = APIRouter()
@@ -73,36 +85,21 @@ class MLSessionPayloadWithLandmarks(BaseModel):
     avg_joint_angle: float = Field(ge=0.0, le=180.0)
     min_landmark_visibility: float = Field(ge=0.0, le=1.0, default=1.0)
     
-    # NEW: Full landmark data for Neural-Stride (accepts compact [x,y,z,v] or dict landmarks)
-    landmarks_list: LandmarkFrames = Field(default_factory=list)
-    timestamps: List[float] = Field(default_factory=list)
+    # Full landmark data for Neural-Stride (accepts compact [x,y,z,v] or dict landmarks)
+    landmarks_list: LandmarkFrames = Field(default_factory=list, max_length=MAX_SESSION_FRAMES)
+    timestamps: List[float] = Field(default_factory=list, max_length=MAX_SESSION_FRAMES)
 
-# @router.post("/analyze", response_model=ExerciseSessionRead)
-# @router.post("/analyze")
-# async def submit_exercise_session_with_analysis(
-#     payload: MLSessionPayloadWithLandmarks,
-#     patient: User = Depends(get_current_patient),
-#     db: AsyncSession = Depends(get_db),
-# ):
-#     """
-#     Submit session with full Neural-Stride analysis.
-#     Frontend sends landmarks per-frame, backend runs Neural-Stride.
-#     """
-#     session, analysis = await submit_session_with_analysis(
-#         db=db,
-#         patient_id=patient.id,
-#         payload=payload,
-#         landmarks_list=payload.landmarks_list,
-#         timestamps=payload.timestamps
-#     )
-#     # return session
-#     return {
-#         "id": str(session.id),
-#         "daily_score": session.daily_score,
-#         "reps_completed": session.reps_completed,
-#         "target_reps": session.target_reps,
-#         "analysis": analysis,   # Neural-Stride summary: clean_percentage, form_issues, rep_details
-#     }
+    @field_validator("landmarks_list")
+    @classmethod
+    def validate_landmarks_shape(cls, v: LandmarkFrames) -> LandmarkFrames:
+        return _validate_frames_shape(v)
+
+    @model_validator(mode="after")
+    def validate_lengths_match(self):
+        if len(self.landmarks_list) != len(self.timestamps):
+            raise ValueError("landmarks_list and timestamps must have the same length")
+        return self
+
 
 @router.post("/analyze")
 async def submit_exercise_session_with_analysis(
@@ -135,6 +132,11 @@ class LiveRepScorePayload(BaseModel):
     frames: LandmarkFrames = Field(min_length=1, max_length=600)
     side: Optional[str] = None
 
+    @field_validator("frames")
+    @classmethod
+    def validate_frames_shape(cls, v: LandmarkFrames) -> LandmarkFrames:
+        return _validate_frames_shape(v)
+
 
 @router.post("/score-rep")
 async def score_live_rep(
@@ -153,5 +155,19 @@ async def score_live_rep(
             "side": payload.side,
             **pred,
         }
-    except ValueError as e:
+    except (ValueError, IndexError) as e:
         return {"available": False, "rep_number": payload.rep_number, "reason": str(e)}
+
+
+@router.get("/{session_id}/analysis")
+async def get_session_analysis_report(
+    session_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Returns full stored NeuralStride analysis (rule engine + CNN-LSTM per-rep breakdown)
+    for a past session. Accessible by the owning patient, their active physio, their
+    assigned orthopedic doctor, or an admin.
+    """
+    return await session_service.get_session_analysis(db, session_id, current_user)

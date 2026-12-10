@@ -14,14 +14,17 @@ api.interceptors.request.use((config) => {
 
 // 2) On 401 → rotate refresh token once, then retry queued requests
 let isRefreshing = false;
-let queue: Array<(token: string) => void> = [];
+let queue: Array<{
+  resolve: (token: string) => void;
+  reject: (err: unknown) => void;
+}> = [];
 
 api.interceptors.response.use(
   (res) => res,
   async (error: AxiosError) => {
     const original = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
 
-    if (error.response?.status !== 401 || original._retry) return Promise.reject(error);
+    if (!original || error.response?.status !== 401 || original._retry) return Promise.reject(error);
     // Never try to refresh from login/refresh endpoints themselves
     if (original.url?.includes("/auth/login") || original.url?.includes("/auth/refresh"))
       return Promise.reject(error);
@@ -34,11 +37,14 @@ api.interceptors.response.use(
 
     // If a refresh is already running, queue this request
     if (isRefreshing) {
-      return new Promise((resolve) => {
-        queue.push((token) => {
-          original.headers.Authorization = `Bearer ${token}`;
-          original._retry = true;
-          resolve(api(original));
+      return new Promise((resolve, reject) => {
+        queue.push({
+          resolve: (token) => {
+            original.headers.Authorization = `Bearer ${token}`;
+            original._retry = true;
+            resolve(api(original));
+          },
+          reject,
         });
       });
     }
@@ -52,11 +58,15 @@ api.interceptors.response.use(
       });
       saveRefreshToken(data.refresh_token);          // rotation!
       store.dispatch(setAccessToken(data.access_token));
-      queue.forEach((cb) => cb(data.access_token));  // replay queued requests
+      const pending = queue;
       queue = [];
+      pending.forEach(({ resolve }) => resolve(data.access_token)); // replay queued requests
       original.headers.Authorization = `Bearer ${data.access_token}`;
       return api(original);
     } catch (e) {
+      const pending = queue;
+      queue = [];
+      pending.forEach(({ reject }) => reject(e));
       clearRefreshToken();
       store.dispatch(logout());
       return Promise.reject(e);

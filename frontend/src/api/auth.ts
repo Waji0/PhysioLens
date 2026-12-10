@@ -35,6 +35,20 @@ export const authApi = {
   registerPatient: (body: unknown) => api.post("/auth/register/patient", body),
   registerPhysio: (body: unknown) => api.post("/auth/register/physio", body),
   registerDoctor: (body: unknown) => api.post("/auth/register/doctor", body),
+
+  verifyEmail: (token: string) =>
+    api.post<{ message: string }>("/auth/verify-email", { token }).then((r) => r.data),
+
+  resendVerification: (email: string) =>
+    api.post<{ message: string }>("/auth/resend-verification", { email }).then((r) => r.data),
+
+  forgotPassword: (email: string) =>
+    api.post<{ message: string }>("/auth/forgot-password", { email }).then((r) => r.data),
+
+  resetPassword: (token: string, new_password: string) =>
+    api
+      .post<{ message: string }>("/auth/reset-password", { token, new_password })
+      .then((r) => r.data),
 };
 
 export const roleHome = (role: UserRead["role"]) =>

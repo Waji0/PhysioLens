@@ -11,6 +11,7 @@ import { format, parseISO } from "date-fns";
 import { useNavigate } from "react-router-dom";
 
 import { useCareTeams, useAssignPhysio, useAdminSessions, useAdminPhysios } from "@/api/roles";
+import SessionAnalysisModal from "@/components/SessionAnalysisModal";
 
 
 export default function AdminDashboard() {
@@ -26,6 +27,7 @@ export default function AdminDashboard() {
 
   const [patientId, setPatientId] = useState("");
   const [doctorId, setDoctorId] = useState("");
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
 
   const { data: careTeams } = useCareTeams();
   const { data: sessions } = useAdminSessions();
@@ -34,10 +36,23 @@ export default function AdminDashboard() {
 
   const navigate = useNavigate();
 
+  const formatErr = (err: any, fallback: string) => {
+    const detail = err?.response?.data?.detail;
+    if (typeof detail === "string") return detail;
+    if (Array.isArray(detail)) return detail.map((d: any) => d.msg || String(d)).join("; ");
+    return fallback;
+  };
+
   const handleReject = (id: string, name: string) => {
     const reason = window.prompt(`Rejection reason for ${name}:`);
     if (!reason) return;
-    reject.mutate({ id, reason }, { onSuccess: () => toast.success("Professional rejected") });
+    reject.mutate(
+      { id, reason },
+      {
+        onSuccess: () => toast.success("Professional rejected"),
+        onError: (err) => toast.error(formatErr(err, "Failed to reject professional")),
+      },
+    );
   };
 
   const handleAssign = () => {
@@ -45,7 +60,13 @@ export default function AdminDashboard() {
       toast.error("Select both patient and doctor");
       return;
     }
-    assignDoctor.mutate({ patientId, doctorId }, { onSuccess: () => toast.success("Doctor assigned") });
+    assignDoctor.mutate(
+      { patientId, doctorId },
+      {
+        onSuccess: () => toast.success("Doctor assigned"),
+        onError: (err) => toast.error(formatErr(err, "Failed to assign doctor")),
+      },
+    );
   };
 
   return (
@@ -255,15 +276,20 @@ export default function AdminDashboard() {
                   <td className="py-2 pr-4">
                     <select
                       value={ct.physio_id ?? ""}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) return;
                         assignPhysio.mutate(
                           {
                             patientId: ct.patient_id,
-                            physioId: e.target.value,
+                            physioId: val,
                           },
-                          { onSuccess: () => toast.success("Physio updated") },
-                        )
-                      }
+                          {
+                            onSuccess: () => toast.success("Physio updated"),
+                            onError: (err) => toast.error(formatErr(err, "Failed to update physio")),
+                          },
+                        );
+                      }}
                       className="h-9 rounded-md border border-gray-300 px-2 text-sm"
                     >
                       <option value="">— none —</option>
@@ -276,20 +302,21 @@ export default function AdminDashboard() {
                   </td>
                   <td className="py-2 pr-4">
                     <select
-                      value={
-                        doctors?.find(
-                          (d: any) => d.full_name === ct.doctor_name,
-                        )?.id ?? ""
-                      }
-                      onChange={(e) =>
+                      value={ct.doctor_id ?? ""}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) return;
                         assignDoctor.mutate(
                           {
                             patientId: ct.patient_id,
-                            doctorId: e.target.value,
+                            doctorId: val,
                           },
-                          { onSuccess: () => toast.success("Doctor updated") },
-                        )
-                      }
+                          {
+                            onSuccess: () => toast.success("Doctor updated"),
+                            onError: (err) => toast.error(formatErr(err, "Failed to update doctor")),
+                          },
+                        );
+                      }}
                       className="h-9 rounded-md border border-gray-300 px-2 text-sm"
                     >
                       <option value="">— none —</option>
@@ -322,6 +349,7 @@ export default function AdminDashboard() {
                 <th className="py-2 pr-4">Reps</th>
                 <th className="py-2 pr-4">Score</th>
                 <th className="py-2 pr-4">Status</th>
+                <th className="py-2 pr-4">Report</th>
               </tr>
             </thead>
             <tbody>
@@ -347,12 +375,26 @@ export default function AdminDashboard() {
                       </span>
                     )}
                   </td>
+                  <td className="py-2 pr-4">
+                    <Button
+                      variant="outline"
+                      className="h-7 px-2.5 text-xs"
+                      onClick={() => setSelectedSessionId(s.id)}
+                    >
+                      AI Report
+                    </Button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </div>
+
+      <SessionAnalysisModal
+        sessionId={selectedSessionId}
+        onClose={() => setSelectedSessionId(null)}
+      />
     </div>
   );
 }

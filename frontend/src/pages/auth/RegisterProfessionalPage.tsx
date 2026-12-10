@@ -29,16 +29,24 @@ export default function RegisterProfessionalPage() {
   const selectedRole = watch("role");
 
   const onSubmit = async (data: Form) => {
+    setError(null);
     try {
       if (data.role === "PHYSIOTHERAPIST") {
         await authApi.registerPhysio(data);
       } else {
         await authApi.registerDoctor(data);
       }
-      toast.success("Registration submitted! Check your terminal for the email verification link. Your account will then be reviewed by an Admin.");
+      toast.success("Registration submitted! Please verify your email. Your account will then be reviewed by an Admin.");
       navigate("/login");
     } catch (err: any) {
-      setError(err.response?.data?.detail || "Registration failed");
+      const detail = err.response?.data?.detail;
+      const msg =
+        typeof detail === "string"
+          ? detail
+          : Array.isArray(detail)
+            ? detail.map((d: any) => d.msg || String(d)).join("; ")
+            : "Registration failed";
+      setError(msg);
     }
   };
 
