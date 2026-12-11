@@ -519,7 +519,7 @@ export default function PatientDashboard() {
       {activeExercise && (
         <Suspense
           fallback={
-            <div className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center text-white text-sm">
+            <div className="fixed inset-0 !mt-0 bg-gray-950 z-[100] flex items-center justify-center text-white text-sm">
               Loading AI Workout Player...
             </div>
           }

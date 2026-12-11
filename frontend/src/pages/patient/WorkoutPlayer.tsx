@@ -1,5 +1,6 @@
 // src/pages/patient/WorkoutPlayer.tsx
 import { memo, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Webcam from "react-webcam";
 import { PoseLandmarker, DrawingUtils } from "@mediapipe/tasks-vision";
 import { encodeFrame } from "@/lib/landmarkCodec";
@@ -302,7 +303,10 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
   }, []);
 
   useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     return () => {
+      document.body.style.overflow = prevOverflow;
       clearAutoStopTimer();
       clearCountdownTimer();
       clearRestTimer();
@@ -1254,7 +1258,7 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
   };
 
   if (showReplay) {
-    return (
+    return createPortal(
       <ExerciseReplay
         frames={replayFrames.current}
         side={st.current.side}
@@ -1263,7 +1267,8 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
           setShowReplay(false);
           onComplete();
         }}
-      />
+      />,
+      document.body
     );
   }
 
@@ -1275,8 +1280,8 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
     const legBreakdown = ruleEngine.leg_breakdown ?? a.leg_breakdown;
     const classifierRepResults: any[] = classifier?.rep_results ?? [];
 
-    return (
-      <div className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4">
+    return createPortal(
+      <div className="fixed inset-0 bg-gray-950 z-[100] flex items-center justify-center p-4">
         <div className="bg-white rounded-xl p-8 max-w-2xl w-full space-y-6 max-h-[90vh] overflow-y-auto">
           <h2 className="text-3xl font-bold text-gray-900">Workout Complete</h2>
 
@@ -1479,18 +1484,19 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
             </Button>
           </div>
         </div>
-      </div>
+      </div>,
+      document.body
     );
   }
 
   const repProgressPct = Math.min(100, Math.round((reps / targetReps) * 100));
 
-  return (
-    <div className="fixed inset-0 bg-black/95 z-50 flex flex-col items-center justify-center p-4">
-      <div className="w-full max-w-[92rem] h-[calc(100vh-7rem)] flex flex-col lg:flex-row gap-4">
-        {/* LEFT SCREEN: Y-Bot 3D Coach (unchanged functionality) */}
-        <div className="flex-1 min-w-0 bg-white rounded-xl overflow-hidden shadow-2xl border border-gray-200 flex flex-col">
-          <div className="h-12 bg-gray-900 flex items-center px-4 shrink-0 border-b border-gray-800">
+  return createPortal(
+    <div className="fixed inset-0 z-[100] bg-gray-950 w-screen h-screen flex flex-col p-2.5 gap-2 overflow-hidden">
+      <div className="flex-1 min-h-0 w-full flex flex-col lg:flex-row gap-2.5 overflow-y-auto lg:overflow-hidden">
+        {/* LEFT SCREEN (32%): Y-Bot 3D Coach */}
+        <div className="w-full min-h-[280px] lg:min-h-0 lg:h-full lg:flex-[32_1_0%] min-w-0 bg-white rounded-xl overflow-hidden shadow-2xl border border-gray-800 flex flex-col">
+          <div className="h-11 bg-gray-900 flex items-center px-4 shrink-0 border-b border-gray-800">
             <span className="text-white font-medium text-sm">
               Ideal Form — Y-Bot Coach
             </span>
@@ -1500,16 +1506,16 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
           </div>
         </div>
 
-        {/* CENTER SCREEN: Patient Live Webcam + MediaPipe (without Reps and Model Last Rep boxes) */}
+        {/* CENTER SCREEN (42%): Patient Live Webcam + MediaPipe */}
         <div
-          className={`flex-[1.15] min-w-0 relative bg-gray-900 rounded-xl overflow-hidden shadow-2xl border transition-all duration-300 flex flex-col ${lastRepQuality === "good"
+          className={`w-full min-h-[340px] lg:min-h-0 lg:h-full lg:flex-[42_1_0%] min-w-0 relative bg-gray-900 rounded-xl overflow-hidden shadow-2xl border transition-all duration-300 flex flex-col ${lastRepQuality === "good"
               ? "border-green-500 shadow-[0_0_25px_rgba(34,197,94,0.35)]"
               : lastRepQuality === "bad"
                 ? "border-red-500 shadow-[0_0_25px_rgba(239,68,68,0.35)]"
                 : "border-gray-700"
             }`}
         >
-          <div className="h-12 bg-gray-900 flex items-center justify-between px-4 border-b border-gray-800 shrink-0">
+          <div className="h-11 bg-gray-900 flex items-center justify-between px-4 border-b border-gray-800 shrink-0">
             <span className="text-white font-medium text-sm flex items-center gap-2">
               <Video className="w-4 h-4 text-blue-400" />
               Your Form (Live)
@@ -1759,9 +1765,9 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
           </div>
         </div>
 
-        {/* RIGHT SCREEN: Live Telemetry, Reps & Model (Last Rep) */}
-        <div className="w-full lg:w-80 xl:w-96 shrink-0 bg-gray-900 rounded-xl overflow-hidden shadow-2xl border border-gray-800 flex flex-col">
-          <div className="h-12 bg-gray-900 flex items-center justify-between px-4 border-b border-gray-800 shrink-0">
+        {/* RIGHT SCREEN (26%): Live Telemetry, Reps & Model (Last Rep) */}
+        <div className="w-full lg:h-full lg:flex-[26_1_0%] min-w-0 bg-gray-900 rounded-xl overflow-hidden shadow-2xl border border-gray-800 flex flex-col">
+          <div className="h-11 bg-gray-900 flex items-center justify-between px-4 border-b border-gray-800 shrink-0">
             <span className="text-white font-medium text-sm flex items-center gap-2">
               <Activity className="w-4 h-4 text-emerald-400" />
               Session Metrics
@@ -2030,13 +2036,16 @@ export default function WorkoutPlayer({ planItem, onComplete }: WorkoutPlayerPro
         </div>
       </div>
 
-      <button
-        onClick={handleCancel}
-        disabled={isAnalyzing}
-        className="mt-5 text-white/60 hover:text-white text-sm underline disabled:opacity-40 disabled:pointer-events-none"
-      >
-        Cancel Workout
-      </button>
-    </div>
+      <div className="shrink-0 flex justify-center py-0.5">
+        <button
+          onClick={handleCancel}
+          disabled={isAnalyzing}
+          className="text-white/60 hover:text-white text-xs underline disabled:opacity-40 disabled:pointer-events-none"
+        >
+          Cancel Workout
+        </button>
+      </div>
+    </div>,
+    document.body
   );
 }
