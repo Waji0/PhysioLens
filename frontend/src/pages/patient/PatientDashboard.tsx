@@ -1,5 +1,5 @@
 // src/pages/patient/PatientDashboard.tsx
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { format, parseISO, differenceInCalendarDays, isSameDay } from "date-fns";
 import {
@@ -11,13 +11,15 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import { CheckCircle2, Clock, Flame, TrendingUp, Users } from "lucide-react";
+import { CheckCircle2, ClipboardList, Clock, Flame, TrendingUp, Users } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useAppSelector } from "@/store";
 import { usePatientPlans, usePatientHistory, useRequestCoach } from "@/api/patient";
-import { useCoachDirectory } from "@/api/roles";
+import { useCoachDirectory, useExerciseLibrary } from "@/api/roles";
 import { Button } from "@/components/ui";
+import CompleteHistoryTable from "@/components/CompleteHistoryTable";
+import { enrichSessions, groupByPlan, type PlanRef } from "@/lib/progressAnalytics";
 import { preloadPoseLandmarker } from "@/lib/poseLandmarkerSingleton";
 
 const WorkoutPlayer = lazy(() => import("./WorkoutPlayer"));
@@ -67,8 +69,19 @@ export default function PatientDashboard() {
   const { data: plans, isLoading: loadingPlans } = usePatientPlans();
   const { data: history, isLoading: loadingHistory } = usePatientHistory();
   const { data: physios } = useCoachDirectory();
+  const { data: library } = useExerciseLibrary();
   const requestCoach = useRequestCoach();
   const queryClient = useQueryClient();
+
+  const enrichedSessions = useMemo(
+    () => enrichSessions(history, plans as PlanRef[] | undefined, library),
+    [history, plans, library]
+  );
+
+  const planOverallGroups = useMemo(
+    () => groupByPlan(enrichedSessions, plans as PlanRef[] | undefined),
+    [enrichedSessions, plans]
+  );
 
   const quote = QUOTES[new Date().getDate() % QUOTES.length];
   const [activeExercise, setActiveExercise] = useState<PlanItemData | null>(null);
@@ -306,6 +319,65 @@ export default function PatientDashboard() {
         </div>
       )}
 
+      {/* Overall Plan-Wise Progress Summary */}
+      {planOverallGroups.length > 0 && (
+        <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xl font-semibold text-gray-900 flex items-center gap-2">
+                <ClipboardList className="w-5 h-5 text-blue-600" />
+                Overall Plan-Wise Progress
+              </h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Cumulative performance across each of your rehabilitation plans.
+              </p>
+            </div>
+            <Link
+              to="/patient/progress"
+              className="text-sm font-medium text-blue-600 hover:underline shrink-0"
+            >
+              Detailed analytics
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {planOverallGroups.map((pg) => (
+              <div
+                key={pg.key}
+                className="p-4 rounded-xl border border-gray-200 bg-gray-50/70 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-semibold text-gray-900 truncate">{pg.label}</h3>
+                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-white border border-gray-200 text-gray-600 shrink-0">
+                    {pg.totalSessions} sessions
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div>
+                    <p className="text-gray-500">Avg Score</p>
+                    <p className="text-base font-bold text-emerald-600">{pg.avgScore}%</p>
+                  </div>
+                  <div>
+                    <p className="text-gray-500">Total Reps</p>
+                    <p className="text-base font-bold text-gray-900">{pg.totalReps}</p>
+                  </div>
+                  <div>
+                    <p className="text-gray-500">Completion</p>
+                    <p className="text-base font-bold text-blue-600">{pg.completionRate}%</p>
+                  </div>
+                </div>
+                <div className="h-2 w-full rounded-full bg-gray-200 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-blue-600 to-emerald-500"
+                    style={{ width: `${pg.completionRate}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Exercise Plans or Find Coach */}
       {!plans || plans.length === 0 ? (
         <div className="bg-white p-8 rounded-xl border border-gray-200 shadow-sm text-center">
@@ -375,9 +447,19 @@ export default function PatientDashboard() {
         <div className="space-y-6">
           {(plans as ExercisePlanData[]).map((plan, planIdx) => {
             const planItems = plan.items || [];
-            const completedItemsCount = planItems.filter(
-              (it) => getItemProgress(it).isCompleted
-            ).length;
+            const itemProgressList = planItems.map((it) => getItemProgress(it));
+            const completedItemsCount = itemProgressList.filter((p) => p.isCompleted).length;
+            const planTargetRepsToday = itemProgressList.reduce(
+              (sum, p) => sum + p.totalTargetReps,
+              0
+            );
+            const planCompletedRepsToday = itemProgressList.reduce(
+              (sum, p) => sum + p.clampedCompleted,
+              0
+            );
+            const planDailyPercentage = planTargetRepsToday
+              ? Math.min(100, Math.round((planCompletedRepsToday / planTargetRepsToday) * 100))
+              : 0;
 
             return (
               <div
@@ -416,9 +498,31 @@ export default function PatientDashboard() {
                     }`}
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    {completedItemsCount} / {planItems.length} exercises done today
+                    {completedItemsCount} / {planItems.length} exercises done today ({planDailyPercentage}%)
                   </span>
                 </div>
+
+                {/* Daily Plan Progress Bar */}
+                {planItems.length > 0 && (
+                  <div className="mb-4 space-y-1">
+                    <div className="flex items-center justify-between text-xs text-gray-500">
+                      <span className="font-medium">Today's Plan Progress</span>
+                      <span className="font-semibold text-gray-700">
+                        {planCompletedRepsToday} / {planTargetRepsToday} target reps ({planDailyPercentage}%)
+                      </span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-gray-100 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          planDailyPercentage === 100
+                            ? "bg-gradient-to-r from-emerald-500 to-teal-500"
+                            : "bg-gradient-to-r from-blue-600 to-cyan-500"
+                        }`}
+                        style={{ width: `${planDailyPercentage}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
 
                 <div className="space-y-3">
                   {planItems.map((item) => {
@@ -515,6 +619,15 @@ export default function PatientDashboard() {
           })}
         </div>
       )}
+
+      {/* Complete Session History */}
+      <CompleteHistoryTable
+        history={history}
+        plans={plans as PlanRef[] | undefined}
+        library={library}
+        title="My Complete Session History"
+        subtitle="Review every recorded workout session, plan, reps, score, and detailed AI form report."
+      />
 
       {activeExercise && (
         <Suspense

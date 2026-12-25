@@ -23,6 +23,9 @@ const PatientPhysiotherapistsPage = lazy(
 const PatientProgressPage = lazy(() => import("@/pages/patient/PatientProgressPage"));
 const PatientAboutUsPage = lazy(() => import("@/pages/patient/PatientAboutUsPage"));
 const PhysioDashboard = lazy(() => import("@/pages/physio/PhysioDashboard"));
+const PhysioRequestsPage = lazy(() => import("@/pages/physio/PhysioRequestsPage"));
+const PhysioPatientsPage = lazy(() => import("@/pages/physio/PhysioPatientsPage"));
+const PhysioProgressPage = lazy(() => import("@/pages/physio/PhysioProgressPage"));
 const DoctorDashboard = lazy(() => import("@/pages/doctor/DoctorDashboard"));
 const AdminDashboard = lazy(() => import("@/pages/admin/AdminDashboard"));
 const ProfilePage = lazy(() => import("@/pages/common/ProfilePage"));
@@ -83,6 +86,9 @@ export default function App() {
 
             <Route element={<RoleRoute roles={["PHYSIOTHERAPIST"]} />}>
               <Route path="/physio" element={<PhysioDashboard />} />
+              <Route path="/physio/requests" element={<PhysioRequestsPage />} />
+              <Route path="/physio/patients" element={<PhysioPatientsPage />} />
+              <Route path="/physio/progress" element={<PhysioProgressPage />} />
             </Route>
 
             <Route element={<RoleRoute roles={["ORTHOPEDIC_DOCTOR"]} />}>

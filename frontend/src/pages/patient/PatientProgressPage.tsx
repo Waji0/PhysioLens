@@ -12,10 +12,17 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Activity, Calendar, Dumbbell, TrendingUp } from "lucide-react";
+import { Activity, Calendar, ClipboardList, Dumbbell, TrendingUp } from "lucide-react";
 import { usePatientHistory, usePatientPlans } from "@/api/patient";
 import { useExerciseLibrary } from "@/api/roles";
 import SessionAnalysisModal from "@/components/SessionAnalysisModal";
+import {
+  aggregateByTimeframe,
+  enrichSessions,
+  groupByPlan,
+  type PlanRef,
+  type RawSession,
+} from "@/lib/progressAnalytics";
 
 interface SessionItem {
   id: string;
@@ -38,7 +45,131 @@ export default function PatientProgressPage() {
   const { data: library } = useExerciseLibrary();
   const [activeTab, setActiveTab] = useState<ProgressTab>("overall");
   const [selectedExerciseKey, setSelectedExerciseKey] = useState<string>("");
+  const [dailyPlanFilter, setDailyPlanFilter] = useState<string>("ALL");
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+
+  const enrichedSessions = useMemo(
+    () => enrichSessions(history as RawSession[] | undefined, plans as PlanRef[] | undefined, library),
+    [history, plans, library]
+  );
+
+  const planGroups = useMemo(
+    () => groupByPlan(enrichedSessions, plans as PlanRef[] | undefined),
+    [enrichedSessions, plans]
+  );
+
+  const planComparisonChartData = useMemo(
+    () =>
+      planGroups.map((pg) => ({
+        plan: pg.label,
+        avgScore: pg.avgScore,
+        completionRate: pg.completionRate,
+        totalReps: pg.totalReps,
+      })),
+    [planGroups]
+  );
+
+  const dailyPlanScopedSummary = useMemo(() => {
+    const scoped =
+      dailyPlanFilter === "ALL"
+        ? enrichedSessions
+        : enrichedSessions.filter((s) => s.resolvedPlanId === dailyPlanFilter);
+    return aggregateByTimeframe(scoped, "daily");
+  }, [enrichedSessions, dailyPlanFilter]);
+
+  const dailyPlanScopedChartData = useMemo(
+    () => [...dailyPlanScopedSummary].reverse(),
+    [dailyPlanScopedSummary]
+  );
+
+  const dailyByPlanRows = useMemo(() => {
+    const rows: Array<{
+      key: string;
+      date: string;
+      dateLabel: string;
+      planTitle: string;
+      sessions: number;
+      validSessions: number;
+      repsCompleted: number;
+      targetReps: number;
+      avgScore: number;
+      avgAngle: number;
+    }> = [];
+
+    const grouped: Record<
+      string,
+      {
+        date: string;
+        planTitle: string;
+        sessions: number;
+        validSessions: number;
+        repsCompleted: number;
+        targetReps: number;
+        scoreSum: number;
+        scoreCount: number;
+        angleSum: number;
+        angleCount: number;
+      }
+    > = {};
+
+    const scoped =
+      dailyPlanFilter === "ALL"
+        ? enrichedSessions
+        : enrichedSessions.filter((s) => s.resolvedPlanId === dailyPlanFilter);
+
+    scoped.forEach((s) => {
+      const k = `${s.date}__${s.resolvedPlanId}`;
+      if (!grouped[k]) {
+        grouped[k] = {
+          date: s.date,
+          planTitle: s.resolvedPlanTitle,
+          sessions: 0,
+          validSessions: 0,
+          repsCompleted: 0,
+          targetReps: 0,
+          scoreSum: 0,
+          scoreCount: 0,
+          angleSum: 0,
+          angleCount: 0,
+        };
+      }
+      const g = grouped[k];
+      g.sessions += 1;
+      if (!s.tracking_lost) {
+        g.validSessions += 1;
+        g.repsCompleted += s.reps_completed || 0;
+        g.targetReps += s.target_reps || 0;
+        if (s.daily_score !== null) {
+          g.scoreSum += s.daily_score;
+          g.scoreCount += 1;
+        }
+        if (s.avg_joint_angle !== null) {
+          g.angleSum += s.avg_joint_angle;
+          g.angleCount += 1;
+        }
+      }
+    });
+
+    Object.entries(grouped).forEach(([key, g]) => {
+      rows.push({
+        key,
+        date: g.date,
+        dateLabel: format(parseISO(g.date), "MMM dd, yyyy"),
+        planTitle: g.planTitle,
+        sessions: g.sessions,
+        validSessions: g.validSessions,
+        repsCompleted: g.repsCompleted,
+        targetReps: g.targetReps,
+        avgScore: g.scoreCount ? Math.round((g.scoreSum / g.scoreCount) * 10) / 10 : 0,
+        avgAngle: g.angleCount ? Math.round((g.angleSum / g.angleCount) * 10) / 10 : 0,
+      });
+    });
+
+    return rows.sort((a, b) => {
+      const diff = new Date(b.date).getTime() - new Date(a.date).getTime();
+      return diff !== 0 ? diff : a.planTitle.localeCompare(b.planTitle);
+    });
+  }, [enrichedSessions, dailyPlanFilter]);
 
   const exerciseNameMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -191,8 +322,6 @@ export default function PatientProgressPage() {
         avgAngle: g.angleCount ? Math.round((g.angleSum / g.angleCount) * 10) / 10 : 0,
       }));
   }, [sessions]);
-
-  const dailyChartData = useMemo(() => [...dailySummary].reverse(), [dailySummary]);
 
   // Individual exercise progress grouping
   const exerciseGroups = useMemo(() => {
@@ -406,34 +535,191 @@ export default function PatientProgressPage() {
                   </ResponsiveContainer>
                 </div>
               </div>
+
+              {/* Plan-Wise Overall Progress */}
+              {planGroups.length > 0 && (
+                <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm space-y-5">
+                  <div>
+                    <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+                      <ClipboardList className="w-5 h-5 text-blue-600" />
+                      Plan-Wise Overall Progress
+                    </h2>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      Compare overall score, total reps, and completion rate across each assigned plan.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {planGroups.map((pg) => (
+                      <div
+                        key={pg.key}
+                        className="p-4 rounded-xl border border-gray-200 bg-gray-50/70 space-y-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="font-semibold text-gray-900 truncate">{pg.label}</h3>
+                          <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-white border border-gray-200 text-gray-600 shrink-0">
+                            {pg.totalSessions} sessions
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-xs">
+                          <div>
+                            <p className="text-gray-500">Avg Score</p>
+                            <p className="text-base font-bold text-emerald-600">{pg.avgScore}%</p>
+                          </div>
+                          <div>
+                            <p className="text-gray-500">Total Reps</p>
+                            <p className="text-base font-bold text-gray-900">{pg.totalReps}</p>
+                          </div>
+                          <div>
+                            <p className="text-gray-500">Completion</p>
+                            <p className="text-base font-bold text-blue-600">{pg.completionRate}%</p>
+                          </div>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-gray-200 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-blue-600 to-emerald-500"
+                            style={{ width: `${pg.completionRate}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="h-64 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={planComparisonChartData}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="plan" />
+                        <YAxis />
+                        <Tooltip />
+                        <Legend />
+                        <Bar dataKey="avgScore" fill="#10b981" name="Avg Score (%)" />
+                        <Bar dataKey="completionRate" fill="#3b82f6" name="Rep Completion (%)" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
           {/* TAB 2: DAILY PROGRESS */}
           {activeTab === "daily" && (
             <div className="space-y-6">
-              <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
-                <h2 className="text-lg font-semibold text-gray-900 mb-4">
-                  Daily Score & Rep Volume
-                </h2>
-                <div className="h-80 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={dailyChartData}>
-                      <CartesianGrid strokeDasharray="3 3" />
-                      <XAxis dataKey="shortLabel" />
-                      <YAxis />
-                      <Tooltip />
-                      <Legend />
-                      <Bar dataKey="avgScore" fill="#10b981" name="Avg Daily Score (%)" />
-                      <Bar dataKey="repsCompleted" fill="#3b82f6" name="Reps Completed" />
-                    </BarChart>
-                  </ResponsiveContainer>
+              <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-semibold text-gray-900">
+                      Daily Score & Rep Volume
+                    </h2>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      Filter daily metrics by a specific plan or view all plans combined.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label
+                      htmlFor="patient-daily-plan-filter"
+                      className="text-xs font-medium text-gray-600"
+                    >
+                      Plan:
+                    </label>
+                    <select
+                      id="patient-daily-plan-filter"
+                      value={dailyPlanFilter}
+                      onChange={(e) => setDailyPlanFilter(e.target.value)}
+                      className="h-9 rounded-lg border border-gray-300 bg-white px-3 text-xs font-medium text-gray-700"
+                    >
+                      <option value="ALL">All Plans Combined</option>
+                      {planGroups.map((pg) => (
+                        <option key={pg.key} value={pg.key}>
+                          {pg.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
+
+                {dailyPlanScopedChartData.length === 0 ? (
+                  <p className="text-sm text-gray-500 py-8 text-center">
+                    No daily sessions recorded for the selected plan yet.
+                  </p>
+                ) : (
+                  <div className="h-80 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={dailyPlanScopedChartData}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="shortLabel" />
+                        <YAxis />
+                        <Tooltip />
+                        <Legend />
+                        <Bar dataKey="avgScore" fill="#10b981" name="Avg Daily Score (%)" />
+                        <Bar dataKey="repsCompleted" fill="#3b82f6" name="Reps Completed" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
               </div>
 
               <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
                 <h2 className="text-lg font-semibold text-gray-900 mb-4">
-                  Daily Breakdown
+                  Plan-Wise Daily Breakdown
+                </h2>
+                {dailyByPlanRows.length === 0 ? (
+                  <p className="text-sm text-gray-500">
+                    No daily records for the selected plan.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left">
+                      <thead className="text-gray-500 border-b">
+                        <tr>
+                          <th className="py-2.5 pr-4 font-medium">Date</th>
+                          <th className="py-2.5 pr-4 font-medium">Plan</th>
+                          <th className="py-2.5 pr-4 font-medium">Sessions</th>
+                          <th className="py-2.5 pr-4 font-medium">Reps Completed</th>
+                          <th className="py-2.5 pr-4 font-medium">Avg Angle</th>
+                          <th className="py-2.5 pr-4 font-medium">Avg Daily Score</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {dailyByPlanRows.map((row) => (
+                          <tr
+                            key={row.key}
+                            className="border-b border-gray-100 last:border-0"
+                          >
+                            <td className="py-3 pr-4 font-medium text-gray-900">
+                              {row.dateLabel}
+                            </td>
+                            <td className="py-3 pr-4">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-indigo-50 text-indigo-700 border border-indigo-100">
+                                {row.planTitle}
+                              </span>
+                            </td>
+                            <td className="py-3 pr-4 text-gray-600">
+                              {row.validSessions} valid / {row.sessions} total
+                            </td>
+                            <td className="py-3 pr-4 text-gray-700">
+                              {row.repsCompleted} / {row.targetReps}
+                            </td>
+                            <td className="py-3 pr-4 text-gray-600">
+                              {row.avgAngle ? `${row.avgAngle}°` : "—"}
+                            </td>
+                            <td className="py-3 pr-4">
+                              <span className="font-semibold text-emerald-700">
+                                {row.avgScore}%
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
+                <h2 className="text-lg font-semibold text-gray-900 mb-4">
+                  Combined Daily Breakdown
                 </h2>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm text-left">

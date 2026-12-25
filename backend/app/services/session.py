@@ -147,15 +147,24 @@ async def submit_session(db: AsyncSession, patient_id: UUID, payload: MLSessionP
 async def get_patient_history(db: AsyncSession, patient_id: UUID):
     # Uses the composite index (patient_id, date) we created in Phase 1!
     stmt = (
-        select(ExerciseSession, ExerciseLibrary.name)
+        select(
+            ExerciseSession,
+            ExerciseLibrary.name,
+            ExercisePlan.id,
+            ExercisePlan.title,
+        )
         .outerjoin(ExerciseLibrary, ExerciseLibrary.id == ExerciseSession.exercise_id)
+        .outerjoin(PlanItem, PlanItem.id == ExerciseSession.plan_item_id)
+        .outerjoin(ExercisePlan, ExercisePlan.id == PlanItem.plan_id)
         .where(ExerciseSession.patient_id == patient_id)
         .order_by(ExerciseSession.date.desc(), ExerciseSession.created_at.desc())
     )
     result = await db.execute(stmt)
     sessions = []
-    for sess, ex_name in result.all():
+    for sess, ex_name, plan_id, plan_title in result.all():
         sess.exercise_name = ex_name
+        sess.plan_id = plan_id
+        sess.plan_title = plan_title
         sessions.append(sess)
     return sessions
 

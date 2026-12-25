@@ -1,12 +1,12 @@
 # app/services/exercise.py
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import select, func, update
 from sqlalchemy.orm import selectinload
 from fastapi import HTTPException
 from uuid import UUID
 
 from app.models.domain import (
-    ExercisePlan, PlanItem, ExerciseLibrary, 
+    ExercisePlan, PlanItem, ExerciseLibrary, ExerciseSession,
     CoachAssignment, AssignmentStatus
 )
 from app.models.user import User, UserRole
@@ -93,17 +93,20 @@ async def create_exercise_plan(
     cleaned_title = title.strip()
     if not cleaned_title:
         raise HTTPException(400, "Plan title cannot be empty")
+    if not items:
+        raise HTTPException(400, "Plan must include at least one exercise")
 
-    # Prevent accidental duplicate active plans with the exact same title by the same therapist
-    # (other therapists' plans and differently titled plans remain untouched).
-    dup_stmt = select(ExercisePlan).where(
+    # Enforce unique active plan name per patient (case-insensitive)
+    dup_stmt = select(ExercisePlan.id).where(
         ExercisePlan.patient_id == patient_id,
-        ExercisePlan.created_by_id == physio_id,
         ExercisePlan.is_active == True,
         func.lower(ExercisePlan.title) == cleaned_title.lower(),
     )
-    for existing in (await db.execute(dup_stmt)).scalars().all():
-        existing.is_active = False
+    if (await db.execute(dup_stmt)).scalars().first():
+        raise HTTPException(
+            status_code=409,
+            detail=f'A plan named "{cleaned_title}" already exists for this patient. Please choose a unique plan name.',
+        )
 
     plan = ExercisePlan(
         patient_id=patient_id,
@@ -176,6 +179,96 @@ async def get_patient_plans(db: AsyncSession, patient_id: UUID):
     result = await db.execute(stmt)
     plans = list(result.scalars().all())
     return await _attach_creator_names(db, plans)
+
+
+async def update_exercise_plan(
+    db: AsyncSession,
+    plan_id: UUID,
+    physio_id: UUID,
+    title: str,
+    items: list,
+    scheduled_time=None,
+    duration_weeks: int | None = None,
+):
+    stmt = (
+        select(ExercisePlan)
+        .where(ExercisePlan.id == plan_id)
+        .options(selectinload(ExercisePlan.items))
+    )
+    plan = (await db.execute(stmt)).scalar_one_or_none()
+    if not plan or not plan.is_active:
+        raise HTTPException(404, "Active exercise plan not found")
+
+    await verify_active_coach(db, physio_id, plan.patient_id)
+
+    if plan.created_by_id != physio_id:
+        raise HTTPException(403, "You can only edit exercise plans that you created")
+
+    cleaned_title = title.strip()
+    if not cleaned_title:
+        raise HTTPException(400, "Plan title cannot be empty")
+    if not items:
+        raise HTTPException(400, "Plan must include at least one exercise")
+
+    # Enforce unique active plan name per patient (excluding this plan)
+    dup_stmt = select(ExercisePlan.id).where(
+        ExercisePlan.patient_id == plan.patient_id,
+        ExercisePlan.is_active == True,
+        ExercisePlan.id != plan.id,
+        func.lower(ExercisePlan.title) == cleaned_title.lower(),
+    )
+    if (await db.execute(dup_stmt)).scalars().first():
+        raise HTTPException(
+            status_code=409,
+            detail=f'A plan named "{cleaned_title}" already exists for this patient. Please choose a unique plan name.',
+        )
+
+    plan.title = cleaned_title
+    plan.scheduled_time = scheduled_time
+    plan.duration_weeks = duration_weeks
+
+    existing_by_id = {it.id: it for it in plan.items}
+    kept_ids: set[UUID] = set()
+
+    for item in items:
+        ex_stmt = select(ExerciseLibrary).where(ExerciseLibrary.id == item.exercise_id)
+        exercise = (await db.execute(ex_stmt)).scalar_one_or_none()
+        if not exercise:
+            raise HTTPException(404, f"Exercise {item.exercise_id} not found")
+
+        item_id = getattr(item, "id", None)
+        if item_id and item_id in existing_by_id:
+            existing_item = existing_by_id[item_id]
+            kept_ids.add(item_id)
+            if existing_item.exercise_id != item.exercise_id:
+                existing_item.exercise_id = item.exercise_id
+                existing_item.target_angle_snapshot = exercise.ideal_angle_range
+            existing_item.target_reps = item.target_reps
+            existing_item.target_sets = item.target_sets
+            existing_item.order_index = item.order_index
+        else:
+            db.add(PlanItem(
+                plan_id=plan.id,
+                exercise_id=item.exercise_id,
+                target_reps=item.target_reps,
+                target_sets=item.target_sets,
+                order_index=item.order_index,
+                target_angle_snapshot=exercise.ideal_angle_range,
+            ))
+
+    # Detach historical sessions from any removed plan items before deleting them
+    removed_ids = [pid for pid in existing_by_id.keys() if pid not in kept_ids]
+    if removed_ids:
+        await db.execute(
+            update(ExerciseSession)
+            .where(ExerciseSession.plan_item_id.in_(removed_ids))
+            .values(plan_item_id=None)
+        )
+        for rid in removed_ids:
+            await db.delete(existing_by_id[rid])
+
+    await db.commit()
+    return await get_plan_details(db, plan.id)
 
 
 async def deactivate_exercise_plan(db: AsyncSession, plan_id: UUID, actor: User):

@@ -96,6 +96,13 @@ class PlanItemCreate(BaseModel):
     target_sets: int = Field(gt=0, default=1)
     order_index: int
 
+class PlanItemUpdate(BaseModel):
+    id: Optional[UUID4] = None
+    exercise_id: UUID4
+    target_reps: int = Field(gt=0)
+    target_sets: int = Field(gt=0, default=1)
+    order_index: int
+
 class PlanItemRead(PlanItemCreate):
     id: UUID4
     target_angle_snapshot: Optional[dict] = None
@@ -109,6 +116,12 @@ class ExercisePlanCreate(BaseModel):
     scheduled_time: Optional[time] = None
     duration_weeks: Optional[int] = None  # NEW
     items: List[PlanItemCreate]
+
+class ExercisePlanUpdate(BaseModel):
+    title: str
+    scheduled_time: Optional[time] = None
+    duration_weeks: Optional[int] = None
+    items: List[PlanItemUpdate]
 
 class ExercisePlanRead(BaseModel):
     id: UUID4
@@ -139,6 +152,8 @@ class ExerciseSessionRead(BaseModel):
     exercise_id: UUID4
     exercise_name: Optional[str] = None
     plan_item_id: Optional[UUID4] = None
+    plan_id: Optional[UUID4] = None
+    plan_title: Optional[str] = None
     date: date
     reps_completed: int
     target_reps: int

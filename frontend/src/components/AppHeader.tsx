@@ -117,10 +117,10 @@ const ROLE_THEMES: Record<UserRole, RoleTheme> = {
     mobileBorderClass:
       "border-emerald-100 dark:border-slate-800 bg-emerald-50/30 dark:bg-slate-950/60",
     navItems: [
-      { to: "/physio", label: "Workspace", icon: LayoutDashboard, end: true },
-      { to: "/physio", label: "Requests", icon: ClipboardList, anchor: "physio-requests" },
-      { to: "/physio", label: "My Patients", icon: Users, anchor: "physio-patients" },
-      { to: "/physio", label: "Progress", icon: TrendingUp, anchor: "physio-progress" },
+      { to: "/physio", label: "Overview", icon: LayoutDashboard, end: true },
+      { to: "/physio/requests", label: "Patient Requests", icon: ClipboardList },
+      { to: "/physio/patients", label: "Patient List", icon: Users },
+      { to: "/physio/progress", label: "Patient Progress", icon: TrendingUp },
     ],
   },
   ORTHOPEDIC_DOCTOR: {

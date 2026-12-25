@@ -142,6 +142,23 @@ export const useCreatePlan = () => {
   });
 };
 
+// NEW: Update existing plan
+export const useUpdatePlan = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ planId, body }: { planId: string; patientId?: string; body: unknown }) =>
+      api.put(`/plans/${planId}`, body).then((r) => r.data),
+    onSuccess: (_data, variables) => {
+      qc.invalidateQueries({ queryKey: ["patientPlans"] });
+      qc.invalidateQueries({ queryKey: ["physioPatientPlans"] });
+      if (variables.patientId) {
+        qc.invalidateQueries({ queryKey: ["physioPatientPlans", variables.patientId] });
+        qc.invalidateQueries({ queryKey: ["physioHistory", variables.patientId] });
+      }
+    },
+  });
+};
+
 // NEW: Archive / deactivate plan
 export const useDeactivatePlan = () => {
   const qc = useQueryClient();

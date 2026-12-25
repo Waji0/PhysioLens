@@ -8,7 +8,7 @@
 # from app.api.deps import get_current_patient, get_current_physio
 # from app.models.user import User
 # from app.services import exercise as exercise_service
-# from app.schemas.exercise import ExercisePlanCreate, ExercisePlanRead
+# from app.schemas.exercise import ExercisePlanCreate, ExercisePlanRead, ExercisePlanUpdate
 
 # router = APIRouter()
 
@@ -61,7 +61,7 @@ from app.models.domain import ExerciseLibrary
 from app.services import exercise as exercise_service
 from app.services import coach as coach_service
 from app.schemas.auth import Message
-from app.schemas.exercise import ExercisePlanCreate, ExercisePlanRead
+from app.schemas.exercise import ExercisePlanCreate, ExercisePlanRead, ExercisePlanUpdate
 
 router = APIRouter()
 
@@ -158,6 +158,24 @@ async def get_patient_plans(
     await coach_service.verify_active_coach(db, physio.id, patient_id)
     plans = await exercise_service.get_patient_plans(db, patient_id)
     return plans
+
+
+@router.put("/{plan_id}", response_model=ExercisePlanRead)
+async def update_plan(
+    plan_id: UUID,
+    plan_data: ExercisePlanUpdate,
+    physio: User = Depends(get_current_physio),
+    db: AsyncSession = Depends(get_db),
+):
+    return await exercise_service.update_exercise_plan(
+        db=db,
+        plan_id=plan_id,
+        physio_id=physio.id,
+        title=plan_data.title,
+        scheduled_time=plan_data.scheduled_time,
+        duration_weeks=plan_data.duration_weeks,
+        items=plan_data.items,
+    )
 
 
 @router.delete("/{plan_id}", response_model=Message)
